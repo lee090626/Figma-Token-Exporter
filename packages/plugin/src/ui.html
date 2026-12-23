@@ -62,10 +62,17 @@
     .nav .label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .nav-group { padding: 14px 12px 4px; color: var(--text-2); font-size: 11px; font-weight: 600; }
     .soon { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; color: var(--soon-text); background: var(--soon-bg); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
-    .nav-foot { margin-top: auto; padding: 8px 12px; color: var(--text-2); font-size: 11px; }
+    .nav #navPatch { margin-top: auto; }
+    .nav-foot { padding: 4px 12px 8px; color: var(--text-2); font-size: 11px; }
     #doneCount.all { color: var(--green-text); }
     #navBlob { width: 16px; height: 15px; }
     #navBlob.all { background: var(--green); }
+
+    .patch { max-width: 560px; }
+    .patch + .patch { padding-top: 16px; border-top: 1px solid var(--line); }
+    .patch h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 700; }
+    .patch h2 .muted { font-size: 11px; font-weight: 500; }
+    .patch ul { display: grid; gap: 6px; margin: 10px 0 0; padding-left: 18px; }
 
     /* Main */
     main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -161,6 +168,7 @@
       body { flex-direction: column; }
       .nav { flex-direction: row; align-items: center; gap: 4px; width: auto; padding: 8px 10px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
       .nav button { flex: none; width: auto; }
+      .nav #navPatch { margin-top: 0; }
       .hide-sm { display: none; }
     }
   </style>
@@ -176,6 +184,7 @@
     <button type="button" data-view="selection" id="navSelection"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 5V2.5h2.5M11.5 2.5H14V5M14 11v2.5h-2.5M4.5 13.5H2V11"/><rect x="5" y="5" width="6" height="6" rx="2"/></svg>선택 분석<span id="selectionCount" class="end mono"></span></button>
     <div class="nav-group hide-sm">Team</div>
     <button type="button" data-view="team"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13.5c.6-2.3 2.3-3.5 4.5-3.5s3.9 1.2 4.5 3.5M11 3.8a2.3 2.3 0 010 4.4M12.5 10.3c1 .5 1.7 1.6 2 3.2"/></svg><span class="label">PR 코멘트 · 알림</span><span class="soon">SOON</span></button>
+    <button type="button" data-view="patch" id="navPatch"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.8h6l3 3v9.4h-9z"/><path d="M6 7h4M6 9.5h4M6 12h2.5"/></svg>패치내역</button>
     <p class="nav-foot hide-sm">지금은 모두 무료</p>
   </nav>
 
@@ -381,6 +390,30 @@
         <p class="muted" style="margin-top: -8px; font-size: 11px">브라우저에서 GitHub 이슈 양식이 열려요</p>
       </div>
     </section>
+
+    <!-- 5. Patch notes: newest first. Replace "배포 예정" with the date when publishing. -->
+    <section id="view-patch" class="view" hidden>
+      <header class="topbar"><h1>패치내역</h1></header>
+      <div class="body">
+        <article class="patch">
+          <h2>v0.2.0 <span class="muted">배포 예정</span></h2>
+          <ul>
+            <li>Components 메뉴가 생겼어요. 현재 페이지의 Component와 Component Set을 선택하지 않아도 분석해요.</li>
+            <li>변수와 컴포넌트가 많은 파일에서 토큰이 더 빨리 뜨고 덜 멈춰요.</li>
+            <li>창 높이가 캔버스에 맞춰져요. 너비는 고정이에요.</li>
+            <li>라이트·다크 화면의 색감을 딸기우유 톤으로 바꿨어요.</li>
+            <li>선택 분석에서 분석 중인지, 분석할 수 없는 항목인지 알려줘요.</li>
+            <li>다운로드할 때 기준 저장 실패 알림이 뜨던 문제를 고쳤어요.</li>
+          </ul>
+        </article>
+        <article class="patch">
+          <h2>v0.1.0 <span class="muted">2026.11.17</span></h2>
+          <ul>
+            <li>첫 버전이에요. Figma Variables를 6가지 파일로 내려받을 수 있어요.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast mal-pop" role="status" hidden><span class="blob happy mal-hop" aria-hidden="true"></span><span id="toastText"></span></div>
@@ -453,7 +486,7 @@
       $("formatsMenu").hidden = true;
       $("formatsToggle").setAttribute("aria-expanded", "false");
       if (phase !== "ready" && phase !== "refreshing") return;
-      for (const name of ["tokens", "components", "check", "changes", "connect", "selection", "team"]) $(`view-${name}`).hidden = name !== view;
+      for (const name of ["tokens", "components", "check", "changes", "connect", "selection", "team", "patch"]) $(`view-${name}`).hidden = name !== view;
     }
 
     // Owns the phase-level chrome; show() reveals the current view once phase is ready/refreshing.
