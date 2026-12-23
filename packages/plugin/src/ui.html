@@ -92,7 +92,7 @@
     .column-head .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
     .column-body { display: grid; gap: 5px; }
-    .token { justify-content: flex-start; gap: 6px; width: 100%; min-width: 0; height: 36px; padding: 0 8px; overflow: hidden; border-radius: 14px; text-align: left; }
+    .token { justify-content: flex-start; gap: 6px; width: 100%; min-width: 0; height: 36px; padding: 0 8px; overflow: hidden; border-radius: 14px; text-align: left; content-visibility: auto; contain-intrinsic-size: auto 36px; }
     .token.copied { border-color: var(--green); }
     .token .blob { width: 20px; height: 19px; }
     .token .radius { flex: none; width: 18px; height: 18px; background: var(--gray-blob); }
@@ -525,7 +525,11 @@
       $("nextText").textContent = progress.step2 ? "다음: workflow를 .github/workflows/에 추가하고 '추가했어요'를 눌러 주세요." : "다음: tokens.json을 받아서 프로젝트에서 실행하고 '실행했어요'를 눌러 주세요.";
     }
 
+    let boardJson;
+
     function showBoard(tokensJson, typeCounts) {
+      if (tokensJson === boardJson) return;
+      boardJson = tokensJson;
       let tokens = [];
       try {
         tokens = JSON.parse(tokensJson || "[]");

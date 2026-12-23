@@ -21,12 +21,15 @@ export interface FrameManifest {
   tokens: Record<string, string[]>;
 }
 
-export function variableIdsFromBindings(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(variableIdsFromBindings);
-  if (!value || typeof value !== "object") return [];
+// Adds to a shared set: this runs for every node on the page, most of which have no bindings.
+export function collectVariableIds(value: unknown, ids: Set<string>): void {
+  if (!value || typeof value !== "object") return;
   const record = value as Record<string, unknown>;
-  if (record.type === "VARIABLE_ALIAS" && typeof record.id === "string") return [record.id];
-  return Object.values(record).flatMap(variableIdsFromBindings);
+  if (record.type === "VARIABLE_ALIAS" && typeof record.id === "string") {
+    ids.add(record.id);
+    return;
+  }
+  for (const child of Object.values(record)) collectVariableIds(child, ids);
 }
 
 export function createComponentManifest(

@@ -49,12 +49,26 @@ const isColorValue = (value: unknown): value is ColorValue =>
 const isTokenValue = (type: unknown, value: unknown): boolean =>
   type === "color" ? isColorValue(value) : isFiniteNumber(value);
 
-const words = (value: string): string[] => value
+// Path parts repeat across tokens and output formats. Callers must not modify a cached array.
+const memoize = <T>(compute: (value: string) => T) => {
+  const cache = new Map<string, T>();
+  return (value: string): T => {
+    let result = cache.get(value);
+    if (result === undefined) {
+      result = compute(value);
+      if (cache.size >= 20_000) cache.clear();
+      cache.set(value, result);
+    }
+    return result;
+  };
+};
+
+const words = memoize((value): readonly string[] => value
   .replace(/%/g, " percent ")
   .replace(/(^|[^A-Za-z0-9])-([0-9])/g, "$1 negative $2")
   .replace(/([0-9])\.([0-9])/g, "$1 dot $2")
   .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-  .match(/[A-Za-z0-9]+/g) ?? [];
+  .match(/[A-Za-z0-9]+/g) ?? []);
 
 export function isDesignTokenArray(value: unknown): value is DesignToken[] {
   return Array.isArray(value) && value.every((token) =>
@@ -253,14 +267,23 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
     const token = normalizeVariable(variable, variables, collections, options);
     if (token) result.push(token);
   }
-  return result.sort(compareTokens);
+  return sortTokens(result);
 }
 
 const identity = (token: DesignToken) => `${token.path.join("/")}\0${token.collection ?? ""}\0${token.mode ?? ""}`;
-const compareTokens = (a: DesignToken, b: DesignToken) =>
-  (a.collection ?? "").localeCompare(b.collection ?? "") ||
-  (a.mode ?? "").localeCompare(b.mode ?? "") ||
-  a.path.join("/").localeCompare(b.path.join("/"));
+const compareText = (a: string, b: string) => a === b ? 0 : a.localeCompare(b);
+
+function sortBy<T>(items: T[], tokenOf: (item: T) => DesignToken, tieBreak: (a: T, b: T) => number = () => 0): T[] {
+  return items
+    .map((item) => {
+      const token = tokenOf(item);
+      return { item, collection: token.collection ?? "", mode: token.mode ?? "", path: token.path.join("/") };
+    })
+    .sort((a, b) =>
+      compareText(a.collection, b.collection) || compareText(a.mode, b.mode) || compareText(a.path, b.path) || tieBreak(a.item, b.item))
+    .map(({ item }) => item);
+}
+const sortTokens = (tokens: DesignToken[]) => sortBy(tokens, (token) => token);
 
 export function diffTokens(previous: DesignToken[], current: DesignToken[]): TokenDiff[] {
   const before = new Map(previous.map((token) => [identity(token), token]));
@@ -273,7 +296,7 @@ export function diffTokens(previous: DesignToken[], current: DesignToken[]): Tok
   }
   for (const [key, token] of before) if (!after.has(key)) diffs.push({ type: "removed", token });
   const order = { added: 0, changed: 1, removed: 2 };
-  return diffs.sort((a, b) => compareTokens(a.token, b.token) || order[a.type] - order[b.type]);
+  return sortBy(diffs, (diff) => diff.token, (a, b) => order[a.type] - order[b.type]);
 }
 
 export const renderTokensJson = (tokens: DesignToken[]) => `${JSON.stringify(tokens, null, 2)}\n`;
@@ -283,7 +306,8 @@ const camelKey = (value: string, fallback = "default") => {
   if (!/^[A-Za-z_$]/.test(key)) key = `_${key}`;
   return key;
 };
-const kebabKey = (value: string) => words(value).map((word) => word.toLowerCase()).join("-");
+const kebabKey = memoize((value) => words(value).map((word) => word.toLowerCase()).join("-"));
+const themeKey = memoize((value) => camelKey(value, "token"));
 export const generateVariableName = (token: DesignToken) => {
   const prefix = token.type === "fontSize" ? "font-size" : token.type === "borderWidth" ? "border-width" : token.type;
   const first = token.path[0]?.toLowerCase().replace(/[-_\s]/g, "");
@@ -357,7 +381,7 @@ export function renderTheme(tokens: DesignToken[], exportName = "theme"): string
   if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Invalid TypeScript export name: ${exportName}`);
   const root = createRecord();
   for (const token of tokens) {
-    const path = token.path.map((part) => camelKey(part, "token"));
+    const path = token.path.map(themeKey);
     assignNestedValue(root, path, formatThemeValue(token), "Duplicate theme path");
   }
   return `export const ${exportName} = ${JSON.stringify(root, null, 2)} as const;\n`;
