@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
-import { createComponentManifest, createFrameManifest, frameManifestFiles, variableIdsFromBindings } from "./componentManifest.js";
+import { collectVariableIds, createComponentManifest, createFrameManifest, frameManifestFiles } from "./componentManifest.js";
 
 it("collects variable aliases from nested Figma bindings", () => {
-  expect(variableIdsFromBindings({ fills: [{ type: "VARIABLE_ALIAS", id: "color" }], componentProperties: { size: { type: "VARIABLE_ALIAS", id: "spacing" } } }))
-    .toEqual(["color", "spacing"]);
+  const ids = new Set<string>();
+  collectVariableIds({ fills: [{ type: "VARIABLE_ALIAS", id: "color" }], componentProperties: { size: { type: "VARIABLE_ALIAS", id: "spacing" } } }, ids);
+  expect([...ids]).toEqual(["color", "spacing"]);
 });
 
 it("creates a component-set manifest with each variant's properties and bindings", () => {

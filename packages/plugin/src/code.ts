@@ -1,7 +1,7 @@
 /// <reference types="@figma/plugin-typings" />
 
 import { isDesignTokenArray, type DesignToken } from "@lee090626/core";
-import { createComponentManifest, createFrameManifest, frameManifestFiles, variableIdsFromBindings } from "./componentManifest.js";
+import { createComponentManifest, collectVariableIds, createFrameManifest, frameManifestFiles } from "./componentManifest.js";
 import { createExports } from "./exportVariables.js";
 
 const WAITLIST_URL = "https://github.com/lee090626/Figma-Token-Exporter/issues/new?template=team-waitlist.yml";
@@ -58,9 +58,7 @@ figma.ui.onmessage = (message: UiMessage) => {
     return;
   }
   if (message.type === "refresh") {
-    sendVariables(message.requestId).catch((error: unknown) => sendExportError(error, message.requestId));
-    sendSelectionManifests(message.requestId);
-    sendPageComponents(message.requestId);
+    sendAll(message.requestId);
     return;
   }
   if (message.type === "save-baseline") {
@@ -80,10 +78,31 @@ figma.ui.onmessage = (message: UiMessage) => {
   figma.clientStorage.getAsync(PROGRESS_KEY)
     .then((progress) => figma.ui.postMessage({ type: "progress", progress }))
     .catch(() => undefined);
-  sendVariables(message.requestId).catch((error: unknown) => sendExportError(error, message.requestId));
-  sendSelectionManifests(message.requestId);
-  sendPageComponents(message.requestId);
+  sendAll(message.requestId);
 };
+
+// Tokens go first, then the node scans, which take long on large pages.
+async function sendAll(requestId = 0) {
+  latestSelectionId = Math.max(latestSelectionId, requestId);
+  latestComponentsId = Math.max(latestComponentsId, requestId);
+  await sendVariables(requestId).catch((error: unknown) => sendExportError(error, requestId));
+  await pause();
+  await sendSelectionManifests(requestId);
+  await sendPageComponents(requestId);
+}
+
+// The UI numbers its requests upward and drops replies to old ones, so a scan stops once a newer request arrives.
+let latestSelectionId = 0;
+let latestComponentsId = 0;
+
+// Scans share Figma's main thread: work for one slice, then let the canvas and the plugin UI update.
+const SLICE_MS = 12;
+let sliceEnd = 0;
+
+async function pause() {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  sliceEnd = Date.now() + SLICE_MS;
+}
 
 function readBaseline(): { tokens: DesignToken[]; savedAt: number } | null {
   try {
@@ -138,7 +157,9 @@ async function sendVariables(requestId?: number) {
   figma.ui.postMessage({ type: "exports", requestId, baselineSavedAt: baseline?.savedAt ?? null, ...exports });
 }
 
-async function sendSelectionManifests(requestId?: number) {
+async function sendSelectionManifests(requestId = 0) {
+  latestSelectionId = Math.max(latestSelectionId, requestId);
+  if (requestId < latestSelectionId) return;
   const selectedFrames = figma.currentPage.selection.filter((node): node is FrameNode => node.type === "FRAME");
   if (!selectedFrames.length) {
     figma.ui.postMessage({ type: "manifest-none", requestId, selected: figma.currentPage.selection.length });
@@ -148,15 +169,27 @@ async function sendSelectionManifests(requestId?: number) {
 }
 
 // Components and component sets on the current page, read without a selection. Variants are covered by their set.
-async function sendPageComponents(requestId?: number) {
+async function sendPageComponents(requestId = 0) {
+  latestComponentsId = Math.max(latestComponentsId, requestId);
+  const isStale = () => requestId < latestComponentsId;
+  if (isStale()) return;
   try {
-    const nodes = figma.currentPage.findAllWithCriteria({ types: ["COMPONENT", "COMPONENT_SET"] })
+    const page = figma.currentPage;
+    const nodes = page.findAllWithCriteria({ types: ["COMPONENT", "COMPONENT_SET"] })
       .filter((node) => node.parent?.type !== "COMPONENT_SET");
-    const manifests = await Promise.all([
-      componentManifestFile("components", nodes.filter((node): node is ComponentNode => node.type === "COMPONENT")),
-      componentManifestFile("componentSets", nodes.filter((node): node is ComponentSetNode => node.type === "COMPONENT_SET"))
-    ]);
-    figma.ui.postMessage({ type: "page-components", requestId, page: figma.currentPage.name, manifests: manifests.filter(Boolean) });
+    const scans: ComponentScan[] = [];
+    for (const node of nodes) {
+      const scan = await scanComponent(node, isStale);
+      if (isStale()) return;
+      if (scan) scans.push(scan);
+    }
+    const variableNames = await variableNamesById(new Set(scans.flatMap((scan) => [...scan.variableIds])));
+    if (isStale()) return;
+    const manifests = [
+      componentManifestFile("components", scans.filter(({ type }) => type === "COMPONENT"), variableNames),
+      componentManifestFile("componentSets", scans.filter(({ type }) => type === "COMPONENT_SET"), variableNames)
+    ];
+    figma.ui.postMessage({ type: "page-components", requestId, page: page.name, manifests: manifests.filter(Boolean) });
   } catch (error) {
     figma.ui.postMessage({ type: "page-components-error", requestId, message: errorMessage(error) });
   }
@@ -191,9 +224,18 @@ function formatVariableName(variable: Variable, collectionName?: string) {
   return collectionName ? `${collectionName} / ${variable.name}` : variable.name;
 }
 
-async function componentManifestFile(kind: "components" | "componentSets", components: Array<ComponentNode | ComponentSetNode>) {
-  if (!components.length) return null;
-  const manifests = await Promise.all(components.map(createComponentManifestFor));
+// Everything the manifest needs is copied out of the nodes, since they can be deleted while a scan is paused.
+interface ComponentScan {
+  name: string;
+  nodeId: string;
+  type: "COMPONENT" | "COMPONENT_SET";
+  variableIds: Set<string>;
+  variants: Array<{ name: string; nodeId: string; properties: Record<string, string>; variableIds: Set<string> }>;
+}
+
+function componentManifestFile(kind: "components" | "componentSets", scans: ComponentScan[], variableNames: Map<string, string>) {
+  if (!scans.length) return null;
+  const manifests = scans.map((scan) => componentManifestFor(scan, variableNames));
   return {
     kind,
     filename: kind === "components" ? "components.json" : "component-sets.json",
@@ -203,40 +245,64 @@ async function componentManifestFile(kind: "components" | "componentSets", compo
   };
 }
 
-async function createComponentManifestFor(component: ComponentNode | ComponentSetNode) {
-  const componentVariableIds = collectComponentVariableIds(component);
-  const variants = component.type === "COMPONENT_SET" ? component.children.filter((child): child is ComponentNode => child.type === "COMPONENT") : [];
-  const variantVariableIds = variants.map(collectComponentVariableIds);
-  const variableIds = new Set([...componentVariableIds, ...variantVariableIds.flatMap((ids) => [...ids])]);
-  const variableNames = await variableNamesById(variableIds);
-
+function componentManifestFor({ name, nodeId, type, variableIds, variants }: ComponentScan, variableNames: Map<string, string>) {
   return createComponentManifest({
-    name: component.name,
-    nodeId: component.id,
-    type: component.type,
-    variants: variants.map((variant, index) => ({
+    name,
+    nodeId,
+    type,
+    variants: variants.map((variant) => ({
       name: variant.name,
-      nodeId: variant.id,
-      properties: variant.variantProperties ?? {},
-      variables: namesForIds(variantVariableIds[index], variableNames)
+      nodeId: variant.nodeId,
+      properties: variant.properties,
+      variables: namesForIds(variant.variableIds, variableNames)
     }))
   }, namesForIds(variableIds, variableNames));
 }
 
-function collectComponentVariableIds(component: ComponentNode | ComponentSetNode) {
-  const bindings = [component, ...component.findAll()].flatMap((node) => variableIdsFromBindings(node.boundVariables));
-  const propertyBindings = component.type === "COMPONENT_SET" || !component.variantProperties
-    ? variableIdsFromBindings(component.componentPropertyDefinitions)
-    : [];
-  return new Set([...bindings, ...propertyBindings]);
+// A set's children are all variants, so each node is read once: per variant, then merged into the set.
+// Returns null when the scan went stale or the component was deleted meanwhile.
+async function scanComponent(component: ComponentNode | ComponentSetNode, isStale: () => boolean): Promise<ComponentScan | null> {
+  if (Date.now() >= sliceEnd) await pause();
+  if (isStale() || component.removed) return null;
+  const scan: ComponentScan = { name: component.name, nodeId: component.id, type: component.type, variableIds: new Set(), variants: [] };
+  collectVariableIds(component.boundVariables, scan.variableIds);
+  collectVariableIds(component.componentPropertyDefinitions, scan.variableIds);
+  if (component.type === "COMPONENT") {
+    collectDescendantVariableIds(component, scan.variableIds);
+    return scan;
+  }
+  for (const variant of component.children) {
+    if (Date.now() >= sliceEnd) await pause();
+    if (isStale() || component.removed) return null;
+    if (variant.removed || variant.type !== "COMPONENT") continue;
+    const variableIds = new Set<string>();
+    collectVariableIds(variant.boundVariables, variableIds);
+    collectDescendantVariableIds(variant, variableIds);
+    for (const id of variableIds) scan.variableIds.add(id);
+    scan.variants.push({ name: variant.name, nodeId: variant.id, properties: variant.variantProperties ?? {}, variableIds });
+  }
+  return scan;
+}
+
+function collectDescendantVariableIds(component: ComponentNode, ids: Set<string>) {
+  for (const node of component.findAll()) collectVariableIds(node.boundVariables, ids);
 }
 
 function namesForIds(ids: Iterable<string>, variableNames: Map<string, string>) {
   return [...ids].map((id) => variableNames.get(id)).filter((name): name is string => Boolean(name));
 }
 
-async function sendFrameManifests(frames: FrameNode[], requestId?: number) {
-  const manifests = await Promise.all(frames.map(createFrameManifestFor));
+async function sendFrameManifests(frames: FrameNode[], requestId: number) {
+  const isStale = () => requestId < latestSelectionId;
+  const scans: FrameScan[] = [];
+  for (const frame of frames) {
+    const scan = await scanFrame(frame, isStale);
+    if (isStale()) return;
+    if (scan) scans.push(scan);
+  }
+  const variableNames = await variableNamesById(new Set(scans.flatMap(({ usages }) => [...usages.keys()])));
+  if (isStale()) return;
+  const manifests = scans.map((scan) => frameManifestFor(scan, variableNames));
   const files = frameManifestFiles(manifests);
 
   figma.ui.postMessage({
@@ -251,38 +317,57 @@ async function sendFrameManifests(frames: FrameNode[], requestId?: number) {
   });
 }
 
-async function createFrameManifestFor(frame: FrameNode) {
-  const variableUsages = collectFrameVariableUsages(frame);
-  const variableNames = await variableNamesById(variableUsages.keys());
-  const tokens = [...variableUsages].flatMap(([id, usedBy]) => {
+interface FrameScan {
+  name: string;
+  usages: Map<string, string[]>;
+}
+
+function frameManifestFor({ name: frameName, usages }: FrameScan, variableNames: Map<string, string>) {
+  const tokens = [...usages].flatMap(([id, usedBy]) => {
     const name = variableNames.get(id);
     return name ? [{ name, usedBy }] : [];
   });
-  return createFrameManifest(frame.name, tokens);
+  return createFrameManifest(frameName, tokens);
 }
 
-function collectFrameVariableUsages(frame: FrameNode) {
+// Returns null when the scan went stale or the frame was deleted meanwhile.
+async function scanFrame(frame: FrameNode, isStale: () => boolean): Promise<FrameScan | null> {
+  if (Date.now() >= sliceEnd) await pause();
+  if (isStale() || frame.removed) return null;
+  const name = frame.name;
   const usages = new Map<string, string[]>();
+  const paths = new Map([[frame.id, name]]);
+  const variableIds = new Set<string>();
+  let paused = false;
   for (const node of [frame, ...frame.findAll()]) {
-    for (const variableId of new Set(variableIdsFromBindings(node.boundVariables))) {
-      const usedBy = usages.get(variableId) ?? [];
-      usedBy.push(nodePath(node, frame));
-      usages.set(variableId, usedBy);
+    if (Date.now() >= sliceEnd) {
+      await pause();
+      if (isStale() || frame.removed) return null;
+      paused = true;
+    }
+    if (paused && node.removed) continue;
+    variableIds.clear();
+    collectVariableIds(node.boundVariables, variableIds);
+    if (!variableIds.size) continue;
+    const path = nodePath(node, paths);
+    for (const variableId of variableIds) {
+      const usedBy = usages.get(variableId);
+      if (usedBy) usedBy.push(path);
+      else usages.set(variableId, [path]);
     }
   }
-  return usages;
+  return { name, usages };
 }
 
 function countTokenUses(tokens: Record<string, string[]>) {
   return Object.values(tokens).reduce((count, paths) => count + paths.length, 0);
 }
 
-function nodePath(node: SceneNode, frame: FrameNode): string {
-  if (node.id === frame.id) return frame.name;
-
-  const names = [node.name];
-  for (let parent = node.parent; parent && parent.id !== frame.id; parent = parent.parent) {
-    if ("name" in parent && typeof parent.name === "string") names.unshift(parent.name);
-  }
-  return [frame.name, ...names].join(" / ");
+// paths starts with the frame itself and caches every ancestor, so siblings do not walk up the tree again.
+function nodePath(node: BaseNode, paths: Map<string, string>): string {
+  const cached = paths.get(node.id);
+  if (cached !== undefined) return cached;
+  const path = node.parent ? `${nodePath(node.parent, paths)} / ${node.name}` : node.name;
+  paths.set(node.id, path);
+  return path;
 }
