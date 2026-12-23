@@ -79,6 +79,18 @@ describe("plugin UI", () => {
     expect(ui.$("view-tokens").hidden).toBe(false);
   });
 
+  it("opens every view from its menu button", () => {
+    const ui = openUi();
+    ui.receive(exportsMessage(ui.lastSent("ui-ready")?.requestId));
+    const buttons = [...ui.window.document.querySelectorAll<HTMLButtonElement>(".nav [data-view]")];
+    expect(buttons.map((button) => button.dataset.view)).toContain("patch");
+    for (const button of buttons) {
+      button.click();
+      const visible = [...ui.window.document.querySelectorAll<HTMLElement>(".view")].filter((section) => !section.hidden);
+      expect(visible.map((section) => section.id)).toEqual([`view-${button.dataset.view}`]);
+    }
+  });
+
   it("shows an export error and retries through refresh", () => {
     const ui = openUi();
     ui.receive({ type: "error", requestId: ui.lastSent("ui-ready")?.requestId, message: "boom" });
