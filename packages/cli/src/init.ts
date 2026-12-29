@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { configFileName, type Config } from "./config.js";
+import { readSourceFiles } from "./projectFiles.js";
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 
@@ -35,6 +36,29 @@ export async function detectConfig(cwd: string): Promise<Config> {
   };
 }
 
+const tailwindImport = /@import\s+(?:url\(\s*)?["']tailwindcss["']/;
+const mainCssNames = ["index.css", "globals.css", "global.css", "main.css", "app.css", "style.css", "styles.css"];
+
+/** Tells where to import the generated CSS, with a path that works from that file. */
+async function importHint({ out = "", files = [] }: Config, cwd: string): Promise<string | undefined> {
+  const file = (["tailwind.css", "variables.css"] as const).find((name) => files.includes(name));
+  if (!file) return undefined;
+  const isTailwind = file === "tailwind.css";
+  const matches: Array<{ path: string; text: string }> = [];
+  for await (const { path, extension, text } of readSourceFiles(cwd, join(cwd, out))) {
+    if (path.startsWith("..") || extension !== ".css") continue;
+    if (isTailwind ? tailwindImport.test(text) : mainCssNames.includes(basename(path).toLowerCase())) matches.push({ path, text });
+  }
+  const depth = ({ path }: { path: string }) => path.split(sep).length;
+  const [main] = matches.sort((a, b) => depth(a) - depth(b));
+  if (!main) return isTailwind ? `Import ${out}/tailwind.css after "tailwindcss" in your main CSS file.` : `Import ${out}/${file} in your main CSS file.`;
+  const target = relative(dirname(main.path), join(out, file)).split(sep).join("/");
+  if (main.text.includes(target)) return undefined;
+  const line = `@import "${target.startsWith(".") ? target : `./${target}`}";`;
+  const place = isTailwind ? 'after the "tailwindcss" import' : "at the top";
+  return `Add this line to ${main.path.split(sep).join("/")}, ${place}:\n  ${line}`;
+}
+
 // The major version only, so fixes and new token types arrive without editing the workflow.
 export const workflowFor = (version: string) => `name: Figma token check
 on: [pull_request]
@@ -57,7 +81,8 @@ export async function init({ ci = false, version, cwd = process.cwd() }: { ci?: 
     const config = await detectConfig(cwd);
     await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx" });
     log(`Created ${configFileName}: ${config.files?.join(", ")} in ${config.out}`);
-    if (config.files?.includes("tailwind.css")) log(`Import ${config.out}/tailwind.css after "tailwindcss" in your main CSS file.`);
+    const hint = await importHint(config, cwd);
+    if (hint) log(hint);
   }
   if (ci) {
     const workflowPath = join(cwd, ".github", "workflows", "figma-token.yml");

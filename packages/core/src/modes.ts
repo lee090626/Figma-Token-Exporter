@@ -5,7 +5,7 @@ export interface ModeGroup {
   names: string[];
 }
 
-export interface Combination<T> {
+interface Combination<T> {
   names: string[];
   value: T;
 }
@@ -15,12 +15,12 @@ const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(
 
 /**
  * Values that depend on two or more groups at once, such as a shadow with a color from Light/Dark and a blur from Desktop/Mobile.
- * groups holds only the groups that change the value. Both are empty when one mode at a time is enough.
+ * groups holds only the groups that change the value; a block for any other would overwrite them with their default.
+ * combinations is empty when one mode at a time is enough.
  * keyOf makes names comparable: a mode name shared by several groups switches all of them.
  */
-export function readCombinations<T>(groups: ModeGroup[], keyOf: (name: string) => string, read: (names: string[]) => T | undefined): { groups: ModeGroup[]; combinations: Combination<T>[] } {
-  const none = { groups: [], combinations: [] };
-  if (groups.length < 2 || groups.reduce((count, { names }) => count * names.length, 1) > maxCombinations) return none;
+function readCombinations<T>(groups: ModeGroup[], keyOf: (name: string) => string, read: (names: string[]) => T | undefined): { groups: ModeGroup[]; combinations: Combination<T>[] } {
+  if (groups.length < 2 || groups.reduce((count, { names }) => count * names.length, 1) > maxCombinations) return { groups, combinations: [] };
   const product = (items: string[][]) => items.reduce<string[][]>((rows, names) => rows.flatMap((row) => names.map((name) => [...row, name])), [[]]);
   /** Drops repeated and empty names. Undefined when two modes of one group would be on together. */
   const combine = (names: string[]): string[] | undefined => {
@@ -50,5 +50,26 @@ export function readCombinations<T>(groups: ModeGroup[], keyOf: (name: string) =
     const value = read(names);
     return value === undefined ? [] : [{ names, value }];
   });
-  return combinations.length ? { groups: used, combinations } : none;
+  return { groups: used, combinations };
+}
+
+export interface SwitchedModes<T> {
+  /** The default mode of the first group that changes the value. */
+  defaultName?: string;
+  /** Modes that need a value of their own, without defaultName. */
+  names: string[];
+  combinations: Combination<T>[];
+}
+
+/** The modes in which a value must be written again, so it is right in every mode. */
+export function switchedModes<T>(groups: ModeGroup[], keyOf: (name: string) => string, read: (names: string[]) => T | undefined): SwitchedModes<T> {
+  const { groups: used, combinations } = readCombinations(groups, keyOf, read);
+  const defaultName = used[0]?.defaultName || undefined;
+  const others = used.flatMap((group) => group.names.filter((name) => name !== group.defaultName));
+  // With several groups, every default needs a block too: a "desktop" element can sit inside a "mobile" one.
+  const defaults = combinations.length ? used.map((group) => group.defaultName).filter(Boolean) : [];
+  const names = new Map<string, string>();
+  for (const name of [...others, ...defaults]) if (!names.has(keyOf(name))) names.set(keyOf(name), name);
+  if (defaultName) names.delete(keyOf(defaultName));
+  return { ...(defaultName ? { defaultName } : {}), names: [...names.values()], combinations };
 }

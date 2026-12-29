@@ -11,7 +11,9 @@ import {
   renderTokensJson,
   unknownTokenType,
   upgradeLegacyTokens,
-  type DesignToken
+  withoutCollections,
+  type DesignToken,
+  type LengthUnit
 } from "@lee090626/core";
 import { writeFilesAtomically } from "./writeFiles.js";
 
@@ -24,6 +26,10 @@ export interface ExportTokensOptions {
   output?: string;
   dryRun?: boolean;
   modeSelector?: string;
+  /** Unit for sizes, spacing, and text. "px" when absent. */
+  unit?: LengthUnit;
+  /** Collections to leave out of the generated files. */
+  exclude?: string[];
   /** Files to generate or check. All of them when absent. */
   only?: TokenFileName[];
 }
@@ -88,22 +94,31 @@ export function parsePluginTokens(text: string, source: string): DesignToken[] {
   return legacy;
 }
 
-const renderers: Record<TokenFileName, (tokens: DesignToken[], modeSelector?: string) => string> = {
-  "tokens.json": (tokens) => renderTokensJson(tokens),
-  "theme.ts": (tokens) => renderTheme(tokens),
-  "variables.css": (tokens, modeSelector) => renderCssVariables(tokens, { modeSelector }),
-  "tokens.scss": (tokens) => renderScssVariables(tokens),
-  "tailwind.css": (tokens, modeSelector) => renderTailwindTheme(tokens, { modeSelector }),
-  "tokens.dtcg.json": (tokens) => renderDtcgJson(tokens)
+const renderers: Record<Exclude<TokenFileName, "tokens.json">, (tokens: DesignToken[], options: ExportTokensOptions) => string> = {
+  "theme.ts": (tokens, options) => renderTheme(tokens, "theme", options),
+  "variables.css": renderCssVariables,
+  "tokens.scss": renderScssVariables,
+  "tailwind.css": renderTailwindTheme,
+  "tokens.dtcg.json": renderDtcgJson
 };
 
-export const renderTokenFiles = (tokens: DesignToken[], { modeSelector, only = [...tokenFileNames] }: ExportTokensOptions): TokenFiles =>
-  Object.fromEntries(only.map((name) => [name, renderers[name](tokens, modeSelector)]));
+export function renderTokenFiles(tokens: DesignToken[], options: ExportTokensOptions): TokenFiles {
+  const visible = withoutCollections(tokens, options.exclude);
+  // tokens.json keeps every collection: it can be the input of the next run.
+  return Object.fromEntries((options.only ?? tokenFileNames).map((name) => [name, name === "tokens.json" ? renderTokensJson(tokens) : renderers[name](visible, options)]));
+}
+
+/** A misspelled name would silently export the collection. */
+function warnUnknownCollections(tokens: DesignToken[], exclude: string[] = [], warn = console.warn): void {
+  const known = new Set(tokens.map(({ collection }) => collection));
+  for (const name of exclude) if (!known.has(name)) warn(`Warning: "exclude" names a collection that tokens.json does not have: ${name}`);
+}
 
 const entriesOf = (files: TokenFiles) => Object.entries(files) as Array<[TokenFileName, string]>;
 
 async function prepareTokenFiles(options: ExportTokensOptions): Promise<PreparedTokenFiles> {
   const { inputPath, tokens } = await readPluginTokens(options.input);
+  warnUnknownCollections(tokens, options.exclude);
   return {
     inputPath,
     outputPath: resolveOutputDirectory(options.output),

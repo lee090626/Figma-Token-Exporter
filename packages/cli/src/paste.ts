@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
-import { diffTokens, renderTokensJson, type DesignToken } from "@lee090626/core";
+import { diffTokens, renderTokensJson, withoutCollections, type DesignToken } from "@lee090626/core";
 import { exportTokenFiles, parsePluginTokens, renderTokenFiles, tokenFileNames } from "./exportTokens.js";
 import { usageFinder, type Usage } from "./findUsages.js";
 import { readSourceFiles } from "./projectFiles.js";
@@ -51,9 +51,12 @@ const maxListed = 20;
 const maxUsages = 100;
 
 /** Information only: the design is right even when code still has to follow it. */
-async function logUsages(removed: DesignToken[], tokens: DesignToken[], settings: Awaited<ReturnType<typeof resolveSettings>>, cwd: string, log: (message: string) => void): Promise<void> {
+async function logUsages(previous: DesignToken[], tokens: DesignToken[], settings: Awaited<ReturnType<typeof resolveSettings>>, cwd: string, log: (message: string) => void): Promise<void> {
+  // Excluded collections never had names in the generated files.
+  const current = withoutCollections(tokens, settings.exclude);
+  const removed = diffTokens(withoutCollections(previous, settings.exclude), current).filter(({ type }) => type === "removed").map(({ token }) => token);
   if (!removed.length) return;
-  const findUsages = usageFinder(removed, tokens, settings.only ?? tokenFileNames);
+  const findUsages = usageFinder(removed, current, settings.only ?? tokenFileNames);
   const usages: Usage[] = [];
   for await (const file of readSourceFiles(cwd, settings.output)) usages.push(...findUsages(file));
   if (!usages.length) {
@@ -78,18 +81,18 @@ export async function paste({ dryRun = false, cwd = process.cwd() }: { dryRun?: 
 
   const settings = await resolveSettings(undefined, {}, cwd);
   const inputPath = settings.input;
-  const changes = diffTokens(await readPrevious(inputPath), tokens);
+  const previous = await readPrevious(inputPath);
+  const changes = diffTokens(previous, tokens);
   log(changes.length ? `${changes.length} token(s) changed:` : "No tokens changed.");
   for (const { type, token } of changes.slice(0, maxListed)) log(`- ${type} ${token.path.join("/").replace(/\p{Cc}/gu, "")}`);
   if (changes.length > maxListed) log(`- and ${changes.length - maxListed} more`);
   // Render before writing, so tokens that cannot be exported do not replace a working file.
   renderTokenFiles(tokens, settings);
-  const removed = changes.filter(({ type }) => type === "removed").map(({ token }) => token);
-  if (dryRun) return logUsages(removed, tokens, settings, cwd, log);
+  if (dryRun) return logUsages(previous, tokens, settings, cwd, log);
 
   await mkdir(dirname(inputPath), { recursive: true });
   await writeFilesAtomically([{ path: inputPath, contents: renderTokensJson(tokens) }], (path) => new Error(`Cannot write token file: ${path}`));
   log(`Saved ${relative(cwd, inputPath)}`);
   await exportTokenFiles(settings, log);
-  await logUsages(removed, tokens, settings, cwd, log);
+  await logUsages(previous, tokens, settings, cwd, log);
 }

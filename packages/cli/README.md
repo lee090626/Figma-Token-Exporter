@@ -26,9 +26,13 @@ When tokens were removed, `paste` also lists the code that still uses them: CSS 
   "input": "tokens.json",
   "out": "src/tokens",
   "files": ["tailwind.css"],
-  "modeSelector": ".{mode}"
+  "modeSelector": ".{mode}",
+  "unit": "rem",
+  "exclude": ["Primitives"]
 }
 ```
+
+`"unit": "rem"` writes sizes, spacing, and text as rem with a 16px base; borders and shadows stay px. `exclude` leaves Figma collections out of the generated files, and tokens that pointed to them get their values. `tokens.json` keeps every collection.
 
 The Figma Plugin can download a ZIP or all six formats directly. Use this optional CLI when a project needs those files written to a predictable folder and checked for changes.
 
