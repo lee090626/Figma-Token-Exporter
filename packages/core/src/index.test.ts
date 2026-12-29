@@ -775,11 +775,12 @@ describe("modes and aliases", () => {
         a: variable("opacity/disabled", "c", { Value: Math.fround(0.4) }),
         b: variable("spacing/half", "c", { Value: 0.5 }),
         c: variable("size/large", "c", { Value: 16777216 }),
+        e: variable("size/precise", "c", { Value: 1234567.5 }),
         d: variable("color/overlay", "c", { Value: { r: 0, g: 0, b: 0, a: Math.fround(0.6) } })
       }
     });
     expect(Object.fromEntries(result.map(({ name, value }) => [name, value]))).toEqual({
-      "opacity/disabled": 0.4, "spacing/half": 0.5, "size/large": 16777216, "color/overlay": { r: 0, g: 0, b: 0, a: 0.6 }
+      "opacity/disabled": 0.4, "spacing/half": 0.5, "size/large": 16777216, "size/precise": 1234567.5, "color/overlay": { r: 0, g: 0, b: 0, a: 0.6 }
     });
   });
 

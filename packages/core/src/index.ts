@@ -301,8 +301,15 @@ function aliasPath(value: unknown, variables: RecordValue, classified: Classifie
   return classified.get(variables[value.id])?.path.join("/");
 }
 
-// Figma stores 32-bit floats, so 0.4 arrives as 0.4000000059604645. Seven digits is all such a number holds.
-const dropFloatNoise = (value: number) => Math.fround(value) === value ? Number(value.toPrecision(7)) : value;
+// Figma stores 32-bit floats, so 0.4 arrives as 0.4000000059604645. Returns the shortest decimal for the same float.
+function dropFloatNoise(value: number): number {
+  if (Math.fround(value) !== value) return value;
+  for (let digits = 1; digits < 9; digits++) {
+    const short = Number(value.toPrecision(digits));
+    if (Math.fround(short) === value) return short;
+  }
+  return Number(value.toPrecision(9));
+}
 
 function normalizeValue(value: unknown, type: TokenType): number | ColorValue | undefined {
   if (type === "color" && isRecord(value) && ["r", "g", "b"].every((key) => isFiniteNumber(value[key])) && (value.a === undefined || isFiniteNumber(value.a))) {
