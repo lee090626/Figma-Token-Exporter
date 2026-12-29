@@ -22,7 +22,7 @@ afterEach(async () => {
 describe("default workflow", () => {
   it("rejects conflicting check and dry-run options before reading files", async () => {
     await expect(runDefaultWorkflow(undefined, { check: true, dryRun: true }))
-      .rejects.toThrow("--check와 --dry-run은 함께 사용할 수 없습니다. 하나만 사용하세요.");
+      .rejects.toThrow("--check and --dry-run cannot be used together.");
   });
 
   it("creates files and returns a check failure without modifying outdated files", async () => {

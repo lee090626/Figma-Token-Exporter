@@ -53,7 +53,7 @@ describe("sync", () => {
     await writeFile(input, JSON.stringify({ variables: {} }));
     await writeFile(snapshot, JSON.stringify([{ name: "spacing/base", path: ["spacing", "base"], type: "number", value: 8 }]));
     await expect(sync({ input, output: join(dir, "tokens.json"), snapshot, format: "tokens-json", exportName: "theme", dryRun: true }, () => {}))
-      .rejects.toThrow("snapshot은 DesignToken 배열이어야 합니다.");
+      .rejects.toThrow("The snapshot must hold a token array.");
   });
 
   it("accepts normalized tokens exported by the plugin", async () => {
@@ -135,7 +135,7 @@ describe("sync", () => {
 
   it("rejects check with dry-run", async () => {
     await expect(sync({ input: "unused", output: "unused", snapshot: "unused", format: "tokens-json", exportName: "theme", dryRun: true, check: true }, () => {}))
-      .rejects.toThrow("--check와 --dry-run은 함께 사용할 수 없습니다.");
+      .rejects.toThrow("--check and --dry-run cannot be used together.");
   });
 
   describe("GitHub step summary", () => {

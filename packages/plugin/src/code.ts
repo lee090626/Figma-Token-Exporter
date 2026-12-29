@@ -6,6 +6,7 @@ import { createExports, missingAliasIds, type PluginCollection, type PluginVaria
 
 const WAITLIST_URL = "https://github.com/lee090626/Figma-Token-Exporter/issues/new?template=team-waitlist.yml";
 const PROGRESS_KEY = "connectProgress";
+const LANGUAGE_KEY = "language";
 // Stored on the document so everyone editing the file shares the same baseline.
 const BASELINE_KEY = "tokenBaseline";
 // Figma allows 100 kB per plugin data entry, and one character takes up to 3 bytes.
@@ -21,6 +22,7 @@ type UiMessage =
   | { type: "read-selection"; requestId?: number }
   | { type: "read-components"; requestId?: number }
   | { type: "save-progress"; progress?: { step2?: boolean; step3?: boolean } }
+  | { type: "save-language"; language: "en" | "ko" }
   | { type: "open-waitlist" }
   | { type: "save-baseline"; tokens: string; explicit?: boolean };
 
@@ -36,6 +38,10 @@ figma.ui.onmessage = (message: UiMessage) => {
   }
   if (message.type === "save-progress") {
     figma.clientStorage.setAsync(PROGRESS_KEY, { step2: Boolean(message.progress?.step2), step3: Boolean(message.progress?.step3) }).catch(() => undefined);
+    return;
+  }
+  if (message.type === "save-language") {
+    figma.clientStorage.setAsync(LANGUAGE_KEY, message.language).catch(() => undefined);
     return;
   }
   if (message.type === "refresh") {
@@ -59,7 +65,11 @@ figma.ui.onmessage = (message: UiMessage) => {
   figma.clientStorage.getAsync(PROGRESS_KEY)
     .then((progress) => figma.ui.postMessage({ type: "progress", progress }))
     .catch(() => undefined);
-  sendAll(message.requestId);
+  // Before the tokens, so they are drawn once. Without a saved choice the UI follows the browser's language.
+  figma.clientStorage.getAsync(LANGUAGE_KEY)
+    .then((language) => { if (language === "en" || language === "ko") figma.ui.postMessage({ type: "language", language }); })
+    .catch(() => undefined)
+    .then(() => sendAll(message.requestId));
 };
 
 // Tokens go first, then the node scans, which take long on large pages.

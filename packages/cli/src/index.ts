@@ -11,7 +11,7 @@ const { version } = createRequire(import.meta.url)("../package.json") as { versi
 const syncFormats = ["tokens-json", "theme-ts", "variables-css", "tokens-scss", "tailwind-css", "tokens-dtcg-json"];
 
 function parseSyncFormat(value: string): string {
-  if (!syncFormats.includes(value)) throw new InvalidArgumentError(`format은 ${syncFormats.join(", ")} 중 하나여야 합니다.`);
+  if (!syncFormats.includes(value)) throw new InvalidArgumentError(`Choose from ${syncFormats.join(", ")}.`);
   return value;
 }
 
@@ -22,15 +22,15 @@ function rejectParentOptions(command: Command): void {
 
 const program = new Command()
   .name("figma-token")
-  .description("Plugin tokens.json을 프로젝트 토큰 파일로 적용합니다.")
+  .description("Turn tokens from the Figma Token Exporter plugin into project files")
   .version(version)
   .enablePositionalOptions()
-  .argument("[input]", "Figma Plugin에서 다운로드한 tokens.json (default: ./tokens.json)")
-  .option("--out <directory>", "출력 폴더 (default: ./figma-token-output)")
-  .option("--dry-run", "파일을 쓰지 않고 생성 결과를 확인")
-  .option("--check", "현재 토큰 파일이 최신인지 확인")
-  .option("--only <files>", "만들거나 확인할 파일, 쉼표로 구분 (예: variables.css,theme.ts)")
-  .option("--mode-selector <selector>", "mode별 CSS 선택자, {mode} 자리에 mode 이름 (default: [data-theme~=\"{mode}\"])")
+  .argument("[input]", "tokens.json from the Figma Plugin (default: ./tokens.json)")
+  .option("--out <directory>", "output folder (default: ./figma-token-output)")
+  .option("--dry-run", "show what would be generated without writing files")
+  .option("--check", "exit with 1 when the generated files are out of date")
+  .option("--only <files>", "files to generate or check, separated by commas (variables.css,theme.ts)")
+  .option("--mode-selector <selector>", "CSS selector or @media query for each mode (default: [data-theme~=\"{mode}\"])")
   .action(async (input, options) => {
     const exitCode = await runDefaultWorkflow(input, options);
     if (exitCode === 1) process.exitCode = exitCode;
@@ -53,16 +53,16 @@ program.command("paste")
   });
 
 program.command("sync", { hidden: true })
-  .option("--input <path>", "로컬 Figma Variables JSON")
-  .option("--output <path>", "출력 파일", "./tokens.json")
-  .option("--snapshot <path>", "snapshot 파일", ".figma-token/snapshot.json")
-  .option("--format <format>", "출력 포맷", parseSyncFormat, "tokens-json")
-  .option("--export-name <name>", "theme.ts export 이름", "theme")
+  .option("--input <path>", "local Figma variables JSON")
+  .option("--output <path>", "output file", "./tokens.json")
+  .option("--snapshot <path>", "snapshot file", ".figma-token/snapshot.json")
+  .option("--format <format>", "output format", parseSyncFormat, "tokens-json")
+  .option("--export-name <name>", "export name in theme.ts", "theme")
   .option("--figma-token <token>", "Figma token")
   .option("--file-key <key>", "Figma file key")
-  .option("--dry-run", "파일을 쓰지 않고 diff만 출력", false)
-  .option("--check", "출력 파일이 Figma 최신 상태인지 확인 (다르면 exit 1)", false)
-  .option("--mode-selector <selector>", "mode별 CSS 선택자, {mode} 자리에 mode 이름 (default: [data-theme~=\"{mode}\"])")
+  .option("--dry-run", "show changes without writing files", false)
+  .option("--check", "exit with 1 when the output differs from Figma", false)
+  .option("--mode-selector <selector>", "CSS selector or @media query for each mode (default: [data-theme~=\"{mode}\"])")
   .action(async (options) => {
     const exitCode = await sync({
       ...options,

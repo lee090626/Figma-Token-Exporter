@@ -36,7 +36,7 @@ export async function resolveSettings(input: string | undefined, options: Defaul
 
 export async function runDefaultWorkflow(input: string | undefined, options: DefaultWorkflowOptions, cwd = process.cwd()): Promise<0 | 1 | undefined> {
   if (options.check && options.dryRun) {
-    throw new Error("--check와 --dry-run은 함께 사용할 수 없습니다. 하나만 사용하세요.");
+    throw new Error("--check and --dry-run cannot be used together.");
   }
 
   const settings = await resolveSettings(input, options, cwd);
