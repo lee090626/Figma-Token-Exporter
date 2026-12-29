@@ -149,6 +149,34 @@ describe("styles that depend on two collections", () => {
     expect(JSON.parse(renderDtcgJson(tokens)).shadow.Card.$extensions["figma-token"].combinations).toHaveLength(4);
   });
 
+  it("keeps collections that share one mode name apart", () => {
+    const names = (id: string, first: string, second: string) => ({ id, name: id, defaultModeId: "a", modes: [{ modeId: "a", name: first }, { modeId: "b", name: second }] });
+    const read = (one: string[], two: string[]) => `\n${renderCssVariables(normalizeFigmaVariables({
+      variableCollections: { c: names("c", one[0], one[1]), s: names("s", two[0], two[1]) },
+      variables: {
+        bg: { name: "color/bg", variableCollectionId: "c", resolvedType: "COLOR", valuesByMode: { a: rgb(1), b: rgb(0) } },
+        blur: { name: "size/blur", variableCollectionId: "s", resolvedType: "FLOAT", valuesByMode: { a: 20, b: 6 } }
+      },
+      styles: [both]
+    }), { modeSelector: ".{mode}" })}`;
+    const css = read(["Default", "Dark"], ["Default", "Compact"]);
+    expect(card(css, ".compact.dark")).toBe("0px 4px 6px -2px #000000");
+    expect(card(css, ".default")).toBe("0px 4px 20px -2px #ffffff");
+    expect(css).not.toContain(".default.");
+    // The same modes switch together, so no combination is needed.
+    expect(read(["Light", "Dark"], ["Light", "Dark"])).not.toMatch(/\.dark\.|\.light\./);
+  });
+
+  it("finds values that change only when both modes are on", () => {
+    const variables = {
+      base: { name: "color/base", variableCollectionId: "device", resolvedType: "COLOR", valuesByMode: { k: rgb(1), m: rgb(0) } },
+      bg: { name: "color/bg", variableCollectionId: "theme", resolvedType: "COLOR", valuesByMode: { l: rgb(1), d: alias("base") } }
+    };
+    const css = `\n${renderCssVariables(normalizeFigmaVariables({ variableCollections: collections, variables, styles: [{ type: "EFFECT", name: "Card", effects: [shadow({ boundVariables: { color: alias("bg") } })] }] }), { modeSelector: ".{mode}" })}`;
+    expect(card(css, ".dark.mobile")).toBe("0px 4px 12px -2px #000000");
+    expect(card(css, ".light.mobile")).toBe("0px 4px 12px -2px #ffffff");
+  });
+
   it("joins selectors of any shape", () => {
     const tokens = readBoth([both]);
     expect(renderCssVariables(tokens, { modeSelector: ".{mode}" })).toContain("\n.dark.mobile {\n");

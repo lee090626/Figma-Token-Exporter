@@ -1,4 +1,4 @@
-import { mergeModeGroups, readCombinations, type ModeGroup } from "./modes.js";
+import { readCombinations, type ModeGroup } from "./modes.js";
 import {
   colorBinding, isShadowValue, isTypographyValue, readStyleValue, styleCollections, stylePath, styleTokenTypes, typographyEntries,
   type ColorValue, type FigmaStyle, type ReadField, type ShadowLayer, type TypographyValue
@@ -603,7 +603,7 @@ const styleReader = (variables: RecordValue, collections: RecordValue, modeNames
 function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, variables: RecordValue, collections: RecordValue): Pick<DesignToken, "mode" | "modes" | "combinations"> {
   let defaultMode: string | undefined;
   const names = new Map<string, string>();
-  const groups: ModeGroup[] = [];
+  const groups = new Map<unknown, ModeGroup>();
   const seen = new Set<unknown>();
   const visit = (item: unknown): void => {
     if (Array.isArray(item)) { for (const child of item) visit(child); return; }
@@ -618,7 +618,7 @@ function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, varia
     if (modes.length > 1) {
       const defaultId = pickModeId(collection, values);
       const modeNames = modes.map((mode) => mode.name as string);
-      groups.push({ defaultName: modeNames[modes.findIndex((mode) => mode.modeId === defaultId)] ?? modeNames[0], names: modeNames });
+      groups.set(collection, { defaultName: modeNames[modes.findIndex((mode) => mode.modeId === defaultId)] ?? modeNames[0], names: modeNames });
       for (const mode of modes) {
         if (mode.modeId === defaultId) defaultMode ??= mode.name as string;
         else if (!names.has(modeKey(mode.name as string))) names.set(modeKey(mode.name as string), mode.name as string);
@@ -632,14 +632,14 @@ function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, varia
     const modeValue = readStyleValue(style, styleReader(variables, collections, modeNames));
     return isTokenValue(type, modeValue) ? modeValue as TokenValue : undefined;
   };
-  const { groups: used, combinations } = readCombinations(mergeModeGroups(groups, modeKey), readModes);
+  const { groups: used, combinations } = readCombinations([...groups.values()], modeKey, readModes);
   // With several groups, every default needs a block too: a "desktop" element can sit inside a "mobile" one.
   for (const { defaultName } of used) if (defaultName !== defaultMode) names.set(modeKey(defaultName), defaultName);
   const modes = [...names.values()].flatMap((name): TokenModeValue[] => {
     const modeValue = readModes([name]);
     return modeValue === undefined ? [] : [{ name, value: modeValue }];
   });
-  const changes = modes.some((mode) => JSON.stringify(mode.value) !== JSON.stringify(value));
+  const changes = [...modes, ...combinations].some((mode) => JSON.stringify(mode.value) !== JSON.stringify(value));
   return changes ? { ...(defaultMode === undefined ? {} : { mode: defaultMode }), modes, ...(combinations.length ? { combinations } : {}) } : {};
 }
 
