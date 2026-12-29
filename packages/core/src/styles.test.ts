@@ -223,4 +223,12 @@ describe("output options", () => {
     expect(css.split('[data-theme~="dark"]')[1]).toContain("--color-link: var(--color-black);");
     expect(withoutCollections(tokens, ["Other"])).toBe(tokens);
   });
+
+  it("writes the stable DTCG format on request", () => {
+    const veil = { name: "$veil 1.5", path: ["color", "$veil", "1.5"], type: "color" as const, value: { r: 255, g: 51, b: 0, a: 0.4 }, description: "Behind dialogs" };
+    const dtcg = JSON.parse(renderDtcgJson([...sized, veil, { ...veil, name: "x", path: ["color", "x"], alias: "color/$veil/1.5", description: undefined }], { dtcg: "2025.10" }));
+    expect(dtcg.color.veil["1_5"]).toEqual({ $type: "color", $value: { colorSpace: "srgb", components: [1, 0.2, 0], alpha: 0.4, hex: "#ff3300" }, $description: "Behind dialogs" });
+    expect(dtcg.color.x.$value).toBe("{color.veil.1_5}");
+    expect(dtcg.shadow.Card.$value.color).toEqual({ colorSpace: "srgb", components: [0, 0, 0], alpha: 0.1, hex: "#000000" });
+  });
 });

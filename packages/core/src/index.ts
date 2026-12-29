@@ -1002,13 +1002,32 @@ function dtcgTypography({ fontFamily, fontSize, fontWeight, lineHeight, letterSp
   };
 }
 
-function dtcgValue(token: DesignToken, value: DesignToken["value"], unit: LengthUnit): DtcgValue {
-  if (token.type === "color") return colorHex(value as ColorValue);
+/** "legacy" writes colors as hex strings. "2025.10" follows the first stable version of the DTCG format. */
+export type DtcgFormat = "legacy" | "2025.10";
+
+export interface DtcgOptions extends UnitOptions {
+  /** Defaults to "legacy". */
+  dtcg?: DtcgFormat;
+}
+
+const dtcgColor = (color: ColorValue): RecordValue => {
+  const { r, g, b, a } = color;
+  return {
+    colorSpace: "srgb",
+    components: [r, g, b].map((value) => Number((Math.round(value) / 255).toFixed(5))),
+    ...(a < 1 ? { alpha: a } : {}),
+    hex: colorHex({ ...color, a: 1 })
+  };
+};
+
+function dtcgValue(token: DesignToken, value: DesignToken["value"], unit: LengthUnit, format: DtcgFormat): DtcgValue {
+  const formatColor = format === "legacy" ? colorHex : dtcgColor;
+  if (token.type === "color") return formatColor(value as ColorValue);
   if (token.type === "fontFamily") return dtcgFamily(value as string);
   if (token.type === "typography") return dtcgTypography(value as TypographyValue, unit);
   if (token.type === "shadow") {
     const layers = (value as ShadowLayer[]).map(({ x, y, blur, spread, color, inset }) =>
-      ({ color: colorHex(color), offsetX: px(x), offsetY: px(y), blur: px(blur), spread: px(spread), ...(inset ? { inset } : {}) }));
+      ({ color: formatColor(color), offsetX: px(x), offsetY: px(y), blur: px(blur), spread: px(spread), ...(inset ? { inset } : {}) }));
     return layers.length === 1 ? layers[0] : layers;
   }
   if (isLineHeightRatio(token.type, value)) return value as number;
@@ -1018,13 +1037,21 @@ function dtcgValue(token: DesignToken, value: DesignToken["value"], unit: Length
 
 // DTCG references join names with "." inside "{}", so names holding those characters cannot be referenced.
 const isDtcgReferable = (path: string[]) => path.every((part) => !/^\$|[.{}]/.test(part));
+/** The standard forbids those characters in names. */
+const dtcgPath = (path: string[], format: DtcgFormat) =>
+  format === "legacy" ? path : path.map((part) => part.replace(/[.{}]/g, "_").replace(/^\$+/, "") || "token");
 
-function dtcgToken(token: DesignToken, findAlias: ReturnType<typeof aliasFinder>, unit: LengthUnit): RecordValue {
+function dtcgToken(token: DesignToken, findAlias: ReturnType<typeof aliasFinder>, unit: LengthUnit, format: DtcgFormat): RecordValue {
   const render = ({ value, alias }: ModeValue): DtcgValue => {
     const target = findAlias(token, alias);
-    return target && isDtcgReferable(target.path) ? `{${target.path.join(".")}}` : dtcgValue(token, value, unit);
+    const path = target && dtcgPath(target.path, format);
+    return path && isDtcgReferable(path) ? `{${path.join(".")}}` : dtcgValue(token, value, unit, format);
   };
-  const result: RecordValue = { $type: dtcgTypes[unitOf(token)], $value: render(token) };
+  const result: RecordValue = {
+    $type: dtcgTypes[unitOf(token)],
+    $value: render(token),
+    ...(format !== "legacy" && token.description ? { $description: token.description } : {})
+  };
   if (token.modes?.length) {
     const modes = createRecord();
     for (const mode of token.modes) modes[mode.name] = render(mode);
@@ -1048,18 +1075,17 @@ function assignNestedValue(root: RecordValue, path: string[], value: unknown, er
   });
 }
 
-export function renderDtcgJson(tokens: DesignToken[], { unit = "px" }: UnitOptions = {}): string {
+export function renderDtcgJson(tokens: DesignToken[], { unit = "px", dtcg = "legacy" }: DtcgOptions = {}): string {
   const root = createRecord();
   const paths = new Set<string>();
   const findAlias = aliasFinder(tokens);
   for (const token of tokens) {
-    for (let index = 1; index < token.path.length; index++) {
-      if (paths.has(token.path.slice(0, index).join("\0"))) {
-        throw new Error(`Duplicate DTCG path: ${token.path.join(".")}`);
-      }
+    const path = dtcgPath(token.path, dtcg);
+    for (let index = 1; index < path.length; index++) {
+      if (paths.has(path.slice(0, index).join("\0"))) throw new Error(`Duplicate DTCG path: ${path.join(".")}`);
     }
-    assignNestedValue(root, token.path, dtcgToken(token, findAlias, unit), "Duplicate DTCG path");
-    paths.add(token.path.join("\0"));
+    assignNestedValue(root, path, dtcgToken(token, findAlias, unit, dtcg), "Duplicate DTCG path");
+    paths.add(path.join("\0"));
   }
   return `${JSON.stringify(root, null, 2)}\n`;
 }

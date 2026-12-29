@@ -73,12 +73,14 @@ npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
   "files": ["tailwind.css"],
   "modeSelector": ".{mode}",
   "unit": "rem",
-  "exclude": ["Primitives"]
+  "exclude": ["Primitives"],
+  "dtcg": "2025.10"
 }
 ```
 
 - `unit`: `rem`이면 크기, 간격, 글자를 16px 기준 rem으로 냅니다. 테두리와 그림자는 px로 둡니다. 기본값은 `px`입니다.
 - `exclude`: 생성 파일에서 뺄 Figma 컬렉션입니다. 뺀 변수를 참조하던 토큰은 실제 값을 갖습니다. `tokens.json`에는 그대로 남습니다.
+- `dtcg`: `2025.10`이면 `tokens.dtcg.json`을 [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) 표준 형식으로 냅니다. Style Dictionary 같은 도구가 바로 읽습니다. 이름에 든 `.`, `{`, `}`는 `_`로 바뀝니다. 표준에 자리가 없는 기울임, 대소문자 변환은 빠지고 줄 높이 "자동"은 1.2가 됩니다. 기본값은 색을 문자열로 쓰는 `legacy`입니다.
 
 코드에 직접 적은 값 가운데 토큰으로 바꿀 수 있는 곳은 `scan`이 알려 줍니다. 색은 값으로, 길이는 CSS 속성까지 보고 비교합니다. 코드는 고치지 않습니다.
 
