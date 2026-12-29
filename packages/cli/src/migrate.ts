@@ -2,9 +2,11 @@ import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promise
 import { basename, dirname, join, posix } from "node:path";
 import { renderTokensJson } from "@lee090626/core";
 import { configFileName, readConfig, type Config } from "./config.js";
+import { pinFor } from "./init.js";
 import { parsePluginTokens, tokenFileNames, type TokenFileName } from "./exportTokens.js";
-import { defaultSnapshot } from "./sync.js";
 
+/** Where sync kept its state in 1.x. */
+const defaultSnapshot = ".figma-token/snapshot.json";
 const defaultOut = "figma-token-output";
 const exists = (path: string) => access(path).then(() => true, () => false);
 
@@ -106,10 +108,7 @@ async function readCommandFiles(cwd: string): Promise<Array<{ path: string; text
   return files;
 }
 
-/** A prerelease has no major range on npm, so it is pinned as it is. */
-const pinFor = (version: string) => version.includes("-") ? version : version.split(".")[0];
-
-/** Changes the config and workflows so that this version and 2.0 give the same files. */
+/** Changes the config and workflows so that 2.0 gives the same files as 1.x. */
 export async function migrate({ dryRun = false, version, cwd = process.cwd() }: { dryRun?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {
   const current = await readConfig(cwd);
   const hasConfig = await exists(join(cwd, configFileName));
@@ -151,7 +150,7 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   }
 
   const next: Config = { ...(merged ?? current) };
-  const writesDtcg = next.files ? next.files.includes("tokens.dtcg.json") : hasConfig || commandFiles.length > 0;
+  const writesDtcg = next.files ? next.files.includes("tokens.dtcg.json") : hasConfig || commandFiles.length > 0 || await exists(join(cwd, defaultOut, "tokens.dtcg.json"));
   // A new config would change what the commands left for the user do.
   if (writesDtcg && !next.dtcg && (hasConfig || !byHand.length)) next.dtcg = "legacy";
   const configText = hasConfig ? await readFile(join(cwd, configFileName), "utf8") : undefined;
@@ -191,13 +190,14 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   if (removesSnapshot) changes.push(`Delete ${defaultSnapshot}, which sync no longer needs`);
 
   if (!changes.length && !byHand.length) {
-    log("Nothing to change: this project is ready for 2.0.");
+    log("Nothing to change: this project works with 2.0.");
     return;
   }
   if (changes.length) log(dryRun ? "Would change:" : "Changed:");
   for (const change of changes) log(`- ${change}`);
   if (byHand.length) log(["Change by hand:", ...byHand].join("\n"));
   if (needsTokens && !hasSnapshot) log(`Then run "npx figma-token sync" once and commit ${input}, which "sync --check" now compares with Figma.`);
+  else if (!byHand.length) log('Then run "npx figma-token" once and commit the result. A generated tokens.json gets the 2.0 format.');
   if (dryRun) return;
   for (const { path, contents } of writes) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });

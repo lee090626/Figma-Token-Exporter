@@ -302,7 +302,7 @@
           <summary>막혔을 때 도움말 <span style="font-weight: 400">· 3</span></summary>
           <details><summary>Figma Enterprise인데 Secrets는 어디서 등록하나요?</summary><p>GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret에서 <code>FIGMA_TOKEN</code>, <code>FIGMA_FILE_KEY</code>를 추가하세요.</p></details>
           <details><summary>FIGMA_FILE_KEY는 어디에 있나요?</summary><p>Figma 파일 주소 <code>figma.com/design/<b>여기</b>/파일이름</code>의 가운데 부분이에요.</p></details>
-          <details><summary>npx figma-token이 실행되지 않아요</summary><p>Node.js 20 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.</p></details>
+          <details><summary>npx figma-token이 실행되지 않아요</summary><p>Node.js 22 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.</p></details>
         </details>
         <p class="muted" style="font-size: 11px">진행 상황은 이 컴퓨터에 저장돼요. 다시 열어도 그대로예요.</p>
       </div>
@@ -396,6 +396,14 @@
     <section id="view-patch" class="view" hidden>
       <header class="topbar"><h1>패치내역</h1></header>
       <div class="body">
+        <article class="patch">
+          <h2>v2.0.0 <span class="muted">2026.12.29</span></h2>
+          <ul>
+            <li>CLI를 쓴다면 토큰을 복사하기 전에 figma-token을 2.0으로 올려 주세요. 1.5보다 낮으면 새 tokens.json을 읽지 못해요.</li>
+            <li>tokens.dtcg.json이 DTCG 2025.10 표준 형식으로 바뀌었어요.</li>
+            <li>CSS, Tailwind, SCSS, theme.ts는 그대로예요.</li>
+          </ul>
+        </article>
         <article class="patch">
           <h2>v1.2.0 <span class="muted">2026.12.29</span></h2>
           <ul>
@@ -552,7 +560,7 @@
       "/파일이름": "/file-name",
       "의 가운데 부분이에요.": ".",
       "npx figma-token이 실행되지 않아요": "npx figma-token does not run",
-      "Node.js 20 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.": "It needs Node.js 20 or later. Also check that you run it in your project root.",
+      "Node.js 22 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.": "It needs Node.js 22 or later. Also check that you run it in your project root.",
       "진행 상황은 이 컴퓨터에 저장돼요. 다시 열어도 그대로예요.": "Your progress is saved on this computer.",
       "빠진 항목이 없어요": "Nothing was left out",
       "모든 Variables와 Style이 토큰으로 내보내져요.": "Every variable and style is exported as a token.",
@@ -603,6 +611,9 @@
       "라이트·다크 화면의 색감을 딸기우유 톤으로 바꿨어요.": "New strawberry milk colors in light and dark.",
       "선택 분석에서 분석 중인지, 분석할 수 없는 항목인지 알려줘요.": "Selection tells you when it is working and when an item cannot be read.",
       "다운로드할 때 기준 저장 실패 알림이 뜨던 문제를 고쳤어요.": "Fixed a wrong baseline error when downloading.",
+      "CLI를 쓴다면 토큰을 복사하기 전에 figma-token을 2.0으로 올려 주세요. 1.5보다 낮으면 새 tokens.json을 읽지 못해요.": "Using the CLI? Update figma-token to 2.0 before copying tokens. Versions before 1.5 cannot read the new tokens.json.",
+      "tokens.dtcg.json이 DTCG 2025.10 표준 형식으로 바뀌었어요.": "tokens.dtcg.json now uses the DTCG 2025.10 standard format.",
+      "CSS, Tailwind, SCSS, theme.ts는 그대로예요.": "CSS, Tailwind, SCSS, and theme.ts stay the same.",
       "모바일처럼 스타일 값과 상관없는 모드를 켜면 다크 값이 기본값으로 돌아가던 문제를 고쳤어요.": "Fixed dark values going back to the default when an unrelated mode, such as mobile, was also on.",
       "figma-token 1.2.0부터 rem으로 내보내거나, 필요 없는 컬렉션을 뺄 수 있어요.": "figma-token 1.2.0 can write rem and leave out collections you do not need.",
       "그림자와 글자 스타일이 라이트·다크와 데스크톱·모바일 변수를 함께 쓸 때, 두 모드를 같이 켜도 맞는 값이 나와요.": "Shadow and text styles that use both light/dark and desktop/mobile variables now get the right value when both modes are on.",
@@ -700,9 +711,9 @@
       "    steps:",
       "      - uses: actions/checkout@v4",
       "      # Fails when tokens.json and the generated files differ. Uses figma-token.config.json.",
-      "      - run: npx --yes figma-token@1 --check",
+      "      - run: npx --yes figma-token@2 --check",
       "      # On Figma Enterprise, use this instead to compare with the live variables in Figma.",
-      "      # - run: npx --yes figma-token@1 sync --check --format variables-css --output ./src/tokens/variables.css",
+      "      # - run: npx --yes figma-token@2 sync --check",
       "      #   env:",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression, not a JS template
       "      #     FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}",
@@ -820,7 +831,7 @@
       boardJson = tokensJson;
       let tokens = [];
       try {
-        tokens = JSON.parse(tokensJson || "[]");
+        tokens = JSON.parse(tokensJson || "{}").tokens ?? [];
       } catch {
         tokens = [];
       }
