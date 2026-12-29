@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { LengthUnit } from "@lee090626/core";
 import { parseFileNames, type TokenFileName } from "./exportTokens.js";
 
 export const configFileName = "figma-token.config.json";
@@ -10,9 +11,15 @@ export interface Config {
   out?: string;
   files?: TokenFileName[];
   modeSelector?: string;
+  /** Unit for sizes, spacing, and text. Borders and shadows stay px. */
+  unit?: LengthUnit;
+  /** Figma collections to leave out of the generated files. */
+  exclude?: string[];
 }
 
 const stringKeys = ["input", "out", "modeSelector"] as const;
+const units: readonly LengthUnit[] = ["px", "rem"];
+const optionNames = [...stringKeys, "files", "unit", "exclude"];
 
 /** Returns an empty config when the file does not exist. */
 export async function readConfig(cwd: string): Promise<Config> {
@@ -31,17 +38,25 @@ export async function readConfig(cwd: string): Promise<Config> {
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${configFileName} must hold an object`);
 
-  const { $schema: _, files, ...rest } = raw as Record<string, unknown>;
+  const { $schema: _, files, unit, exclude, ...rest } = raw as Record<string, unknown>;
   const config: Config = {};
   for (const [key, value] of Object.entries(rest)) {
     const known = stringKeys.find((name) => name === key);
-    if (!known) throw new Error(`Unknown option in ${configFileName}: ${key}. Choose from ${[...stringKeys, "files"].join(", ")}`);
+    if (!known) throw new Error(`Unknown option in ${configFileName}: ${key}. Choose from ${optionNames.join(", ")}`);
     if (typeof value !== "string" || !value) throw new Error(`"${key}" in ${configFileName} must be a non-empty string`);
     config[known] = value;
   }
   if (files !== undefined) {
     if (!Array.isArray(files) || !files.every((name) => typeof name === "string")) throw new Error(`"files" in ${configFileName} must be a list of file names`);
     config.files = parseFileNames(files.join(","));
+  }
+  if (unit !== undefined) {
+    config.unit = units.find((name) => name === unit);
+    if (!config.unit) throw new Error(`"unit" in ${configFileName} must be ${units.map((name) => `"${name}"`).join(" or ")}`);
+  }
+  if (exclude !== undefined) {
+    if (!Array.isArray(exclude) || !exclude.every((name) => typeof name === "string")) throw new Error(`"exclude" in ${configFileName} must be a list of collection names`);
+    config.exclude = exclude;
   }
   return config;
 }

@@ -40,6 +40,18 @@ describe("config file", () => {
     await expect(readConfig(cwd)).rejects.toThrow("Invalid JSON");
   });
 
+  it("sets the unit and leaves out collections, but keeps them in tokens.json", async () => {
+    await write("figma-token.config.json", { out: ".", files: ["tokens.json", "variables.css"], unit: "rem", exclude: ["Base"] });
+    await write("tokens.json", [{ ...token("spacing/base", 8), collection: "Base" }, { ...token("spacing/md", 8), alias: "spacing/base", collection: "Space" }]);
+    await runDefaultWorkflow(undefined, {}, cwd);
+    expect(await readFile(join(cwd, "variables.css"), "utf8")).toBe(":root {\n  --spacing-md: 0.5rem;\n}\n");
+    expect(JSON.parse(await readFile(join(cwd, "tokens.json"), "utf8"))).toHaveLength(2);
+    await write("figma-token.config.json", { unit: "em" });
+    await expect(readConfig(cwd)).rejects.toThrow('"unit" in figma-token.config.json must be "px" or "rem"');
+    await write("figma-token.config.json", { exclude: "Base" });
+    await expect(readConfig(cwd)).rejects.toThrow("must be a list of collection names");
+  });
+
   it("names the configured input when it is missing", async () => {
     await write("figma-token.config.json", { input: "design/tokens.json" });
     await expect(runDefaultWorkflow(undefined, {}, cwd)).rejects.toThrow("Expected token file: ./design/tokens.json");
@@ -58,6 +70,16 @@ describe("init", () => {
   it("does not pick tailwind.css for version 3, which has no @theme", async () => {
     await write("package.json", { devDependencies: { tailwindcss: "^3.4.0" } });
     expect((await detectConfig(cwd)).files).toEqual(["variables.css"]);
+  });
+
+  it("prints the import line for the main CSS file", async () => {
+    await write("package.json", { devDependencies: { tailwindcss: "4" } });
+    await mkdir(join(cwd, "src/app"), { recursive: true });
+    await write("src/app/globals.css", '@import "tailwindcss";\n');
+    await write("src/other.css", "a {}");
+    const logs: string[] = [];
+    await init({ version: "1.2.3", cwd }, (line) => logs.push(line));
+    expect(logs[1]).toBe('Add this line to src/app/globals.css, after the "tailwindcss" import:\n  @import "../tokens/tailwind.css";');
   });
 
   it("writes a config the CLI can read and never replaces existing files", async () => {

@@ -71,9 +71,14 @@ npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
   "input": "tokens.json",
   "out": "src/tokens",
   "files": ["tailwind.css"],
-  "modeSelector": ".{mode}"
+  "modeSelector": ".{mode}",
+  "unit": "rem",
+  "exclude": ["Primitives"]
 }
 ```
+
+- `unit`: `rem`이면 크기, 간격, 글자를 16px 기준 rem으로 냅니다. 테두리와 그림자는 px로 둡니다. 기본값은 `px`입니다.
+- `exclude`: 생성 파일에서 뺄 Figma 컬렉션입니다. 뺀 변수를 참조하던 토큰은 실제 값을 갖습니다. `tokens.json`에는 그대로 남습니다.
 
 파일을 직접 받아 쓸 수도 있습니다.
 

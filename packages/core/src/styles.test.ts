@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  isDesignTokenArray, normalizeFigmaVariables, renderCssVariables, renderDtcgJson, renderScssVariables, renderTailwindTheme, renderTheme, renderTokensJson,
+  isDesignTokenArray, normalizeFigmaVariables, renderCssVariables, renderDtcgJson, renderScssVariables, renderTailwindTheme, renderTheme, renderTokensJson, withoutCollections,
   type FigmaStyle
 } from "./index.js";
 
@@ -185,8 +185,42 @@ describe("styles that depend on two collections", () => {
       .toContain('@media (prefers-color-scheme: dark) {\n  [data-theme~="mobile"] {\n    --shadow-card: 0px 4px 6px -2px #000000;\n  }\n}\n');
   });
 
+  it("writes no block for a mode that leaves the value as it is", () => {
+    const same = { ...all, blur: { ...all.blur, valuesByMode: { k: 20, m: 20 } } };
+    const [token] = normalizeFigmaVariables({ variableCollections: collections, variables: same, styles: [both] }).filter(({ type }) => type === "shadow");
+    expect(token.modes?.map(({ name }) => name)).toEqual(["Dark"]);
+    expect(token.combinations).toBeUndefined();
+  });
+
   it("adds nothing when one collection decides the value", () => {
     const one = readBoth([{ type: "EFFECT", name: "Card", effects: [shadow({ boundVariables: { color: alias("bg") } })] }]);
     expect(one.some(({ combinations }) => combinations)).toBe(false);
+  });
+});
+
+describe("output options", () => {
+  const { tokens } = read([text("Body", { lineHeight: { unit: "PIXELS", value: 40 }, letterSpacing: { unit: "PIXELS", value: 0.8 } }), { type: "EFFECT", name: "Card", effects: [shadow()] }, paint("Link", { boundVariables: { color: alias("bg") } })]);
+  const sized = [...tokens, { name: "a", path: ["spacing", "a"], type: "spacing" as const, value: 13 }, { name: "b", path: ["borderWidth", "b"], type: "borderWidth" as const, value: 1 }];
+
+  it("writes rem except for borders and shadows", () => {
+    const css = renderCssVariables(sized, { unit: "rem" });
+    expect(css).toContain("--typography-body: 700 2rem/2.5rem Inter;\n  --typography-body-letter-spacing: 0.05rem;");
+    expect(css).toContain("--spacing-a: 0.8125rem;");
+    expect(css).toContain("--border-width-b: 1px;");
+    expect(css).toContain("--shadow-card: 0px 4px 12px -2px");
+    expect(renderScssVariables(sized, { unit: "rem" })).toContain('"font-size": 2rem');
+    expect(renderTheme(sized, "theme", { unit: "rem" })).toContain('"fontSize": "2rem"');
+    expect(JSON.parse(renderDtcgJson(sized, { unit: "rem" })).spacing.a.$value).toEqual({ value: 0.8125, unit: "rem" });
+  });
+
+  it("keeps values and modes that came from an excluded collection", () => {
+    const withoutPrimitives = renderCssVariables(withoutCollections(tokens, ["Primitives"]));
+    expect(withoutPrimitives).not.toContain("--color-white");
+    expect(withoutPrimitives).toContain("--color-bg: #ffffff;");
+    expect(withoutPrimitives).toContain("--color-link: var(--color-bg);");
+    const css = renderCssVariables(withoutCollections(tokens, ["Theme"]));
+    expect(css).toContain("--color-link: var(--color-white);");
+    expect(css.split('[data-theme~="dark"]')[1]).toContain("--color-link: var(--color-black);");
+    expect(withoutCollections(tokens, ["Other"])).toBe(tokens);
   });
 });

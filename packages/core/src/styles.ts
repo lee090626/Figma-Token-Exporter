@@ -170,7 +170,7 @@ export function stylePath({ type, name }: FigmaStyle): string[] {
 const typographyProperties = { fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", lineHeight: "line-height", letterSpacing: "letter-spacing", fontStyle: "font-style", textTransform: "text-transform" } as const;
 
 /** CSS property → value, in a fixed order. */
-export const typographyEntries = (value: TypographyValue, fontFamily: string) =>
+export const typographyEntries = (value: Omit<TypographyValue, "fontSize"> & { fontSize: string }, fontFamily: string) =>
   (Object.keys(typographyProperties) as Array<keyof typeof typographyProperties>)
     .filter((key) => value[key] !== undefined)
-    .map((key) => ({ key, property: typographyProperties[key], value: key === "fontFamily" ? fontFamily : key === "fontSize" ? `${value.fontSize}px` : value[key] as string | number }));
+    .map((key) => ({ key, property: typographyProperties[key], value: key === "fontFamily" ? fontFamily : value[key] as string | number }));

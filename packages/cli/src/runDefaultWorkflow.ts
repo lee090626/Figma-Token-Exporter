@@ -30,6 +30,8 @@ export async function resolveSettings(input: string | undefined, options: Defaul
     input: resolve(cwd, input ?? config.input ?? defaultInputFile(cwd)),
     output: resolve(cwd, options.out ?? config.out ?? defaultOutputDirectory(cwd)),
     modeSelector: options.modeSelector ?? config.modeSelector,
+    unit: config.unit,
+    exclude: config.exclude,
     only: options.only === undefined ? config.files : parseFileNames(options.only)
   };
 }
