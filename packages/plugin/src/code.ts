@@ -1,6 +1,6 @@
 /// <reference types="@figma/plugin-typings" />
 
-import { isDesignTokenArray, type DesignToken } from "@lee090626/core";
+import { isDesignTokenArray, type DesignToken, type FigmaStyle } from "@lee090626/core";
 import { createComponentManifest, collectVariableIds, createFrameManifest, frameManifestFiles } from "./componentManifest.js";
 import { createExports, missingAliasIds, type PluginCollection, type PluginVariable } from "./exportVariables.js";
 
@@ -131,25 +131,36 @@ function errorMessage(error: unknown) {
 
 async function sendVariables(requestId?: number) {
   const baseline = readBaseline();
-  const [localCollections, localVariables] = await Promise.all([
+  const [localCollections, localVariables, styles] = await Promise.all([
     figma.variables.getLocalVariableCollectionsAsync(),
-    figma.variables.getLocalVariablesAsync()
+    figma.variables.getLocalVariablesAsync(),
+    readStyles()
   ]);
-  const { collections, variables } = await withLibraryTargets(localCollections.map(copyCollection), localVariables.map(copyVariable));
-  const exports = createExports(collections, variables, baseline?.tokens ?? null);
+  const { collections, variables } = await withLibraryTargets(localCollections.map(copyCollection), localVariables.map(copyVariable), styles);
+  const exports = createExports(collections, variables, baseline?.tokens ?? null, styles);
   figma.ui.postMessage({ type: "exports", requestId, baselineSavedAt: baseline?.savedAt ?? null, ...exports });
+}
+
+async function readStyles(): Promise<FigmaStyle[]> {
+  const [texts, effects, paints] = await Promise.all([figma.getLocalTextStylesAsync(), figma.getLocalEffectStylesAsync(), figma.getLocalPaintStylesAsync()]);
+  return [
+    ...texts.map(({ type, name, description, fontName, fontSize, lineHeight, letterSpacing, textCase, boundVariables }) =>
+      ({ type, name, description, fontName, fontSize, lineHeight, letterSpacing, textCase, boundVariables })),
+    ...effects.map(({ type, name, description, effects }) => ({ type, name, description, effects })),
+    ...paints.map(({ type, name, description, paints }) => ({ type, name, description, paints }))
+  ];
 }
 
 const copyCollection = ({ id, name, defaultModeId, modes }: VariableCollection): PluginCollection => ({ id, name, defaultModeId, modes });
 const copyVariable = ({ id, name, description, variableCollectionId, resolvedType, valuesByMode, scopes, remote }: Variable): PluginVariable =>
   ({ id, name, description, variableCollectionId, resolvedType, valuesByMode, scopes, remote });
 
-// Adds the library variables that local aliases lead to, and their collections. Ids Figma cannot load stay missing and are reported.
-async function withLibraryTargets(collections: PluginCollection[], variables: PluginVariable[]) {
+// Adds the library variables that local aliases and styles lead to, and their collections. Ids Figma cannot load stay missing and are reported.
+async function withLibraryTargets(collections: PluginCollection[], variables: PluginVariable[], styles: FigmaStyle[]) {
   const tried = new Set<string>();
   const allVariables = [...variables];
   for (;;) {
-    const ids = missingAliasIds(allVariables).filter((id) => !tried.has(id));
+    const ids = missingAliasIds(allVariables, styles).filter((id) => !tried.has(id));
     if (!ids.length) break;
     for (const id of ids) tried.add(id);
     const loaded = await Promise.all(ids.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));

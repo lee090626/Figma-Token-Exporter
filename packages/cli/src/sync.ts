@@ -10,7 +10,8 @@ import {
   renderTailwindTheme,
   renderTheme,
   renderTokensJson,
-  type DesignToken
+  type DesignToken,
+  type UnsupportedReason
 } from "@lee090626/core";
 import { fetchFigmaVariables } from "./figma/fetchFigmaVariables.js";
 import { writeFilesAtomically } from "./writeFiles.js";
@@ -71,7 +72,7 @@ function render(tokens: DesignToken[], options: SyncOptions): string {
   return renderers[options.format](tokens, options);
 }
 
-function skippedMessage(name: string, reason: "unclassified-float" | "unsupported-type", collection?: string): string {
+function skippedMessage(name: string, reason: UnsupportedReason, collection?: string): string {
   const suffix = collection ? ` (collection: ${collection})` : "";
   return reason === "unclassified-float" ? `unclassified FLOAT variable skipped: ${name}${suffix}` : `unsupported type skipped: ${name}${suffix}`;
 }

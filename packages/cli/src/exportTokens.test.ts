@@ -161,7 +161,7 @@ describe("Plugin token export", () => {
 
   it("asks for an update when the token type is unknown", async () => {
     const { input } = await createInput();
-    await writeFile(input, JSON.stringify([{ ...sampleTokens[0], type: "shadow" }]));
+    await writeFile(input, JSON.stringify([{ ...sampleTokens[0], type: "gradient" }]));
     await expect(exportTokenFiles({ input })).rejects.toThrow("npm install -D figma-token@latest");
   });
 });

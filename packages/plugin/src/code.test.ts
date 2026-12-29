@@ -26,6 +26,9 @@ async function openPlugin(getLocalVariablesAsync: () => Promise<unknown[]>) {
     ui: { onmessage: (_: unknown) => undefined, postMessage: (message: { type: string }) => { events.push(message.type); posts.push(message); } },
     clientStorage: { getAsync: async () => null },
     root: { getPluginData: () => "" },
+    getLocalTextStylesAsync: async () => [],
+    getLocalEffectStylesAsync: async () => [],
+    getLocalPaintStylesAsync: async () => [],
     currentPage: { name: "Page", selection: [frame], findAllWithCriteria: (): FakeNode[] => { events.push("scan"); return [set, single]; } },
     variables: { getLocalVariableCollectionsAsync: async () => [], getLocalVariablesAsync, getVariableByIdAsync, getVariableCollectionByIdAsync: async () => null }
   };

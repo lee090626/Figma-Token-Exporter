@@ -93,6 +93,18 @@ Use `@media (prefers-color-scheme: {mode})` to follow the system setting. Modes 
 
 `fontFamily`, `fontWeight`, `lineHeight`, and `letterSpacing` are exported next to `fontSize`. Tailwind output uses `--font-*`, `--font-weight-*`, `--leading-*`, and `--tracking-*`. Line heights are px; values below 4, such as `1.5`, stay unitless. Figma opacity values such as `50` become `0.5`; when every opacity in the file is 1 or below, they stay unchanged.
 
+## Color, Text, And Effect Styles
+
+The Plugin exports styles next to variables. The `sync` command reads variables only. Update the CLI to 0.6 before using such a `tokens.json`.
+
+| Style | CSS | Tailwind |
+|---|---|---|
+| Color style (solid) | `--color-brand-primary` | `bg-brand-primary` |
+| Text style | `font: var(--typography-body)` and `letter-spacing: var(--typography-body-letter-spacing)` | `typography-body` |
+| Effect style (shadows) | `box-shadow: var(--shadow-card)` | `shadow-card` |
+
+In Sass, use `@include typography($typography-body)`. A style whose bound variables differ by mode switches with the mode. A style that shares its name with a variable becomes `--color-style-primary`. Gradients, images, blurs, and layered paints are skipped.
+
 ## Upgrading To 0.4
 
 Update the CLI before using a `tokens.json` from Plugin 0.4: older versions reject typography tokens. After a new Plugin export, `font/size/body` and `body/fontSize` become `--font-size-body` unless that name is taken, and opacity values above 1 are divided by 100. The CLI skipped 0.3 to share one version number with the Plugin.
