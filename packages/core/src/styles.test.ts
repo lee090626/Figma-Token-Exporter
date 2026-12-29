@@ -118,3 +118,75 @@ describe("color styles", () => {
     for (const render of [renderCssVariables, renderTailwindTheme, renderScssVariables, renderTheme, renderDtcgJson]) expect(() => render(tokens)).not.toThrow();
   });
 });
+
+describe("styles that depend on two collections", () => {
+  const collections = {
+    ...variableCollections,
+    device: { id: "device", name: "Device", defaultModeId: "k", modes: [{ modeId: "k", name: "Desktop" }, { modeId: "m", name: "Mobile" }] }
+  };
+  const all = {
+    ...variables,
+    blur: { id: "blur", name: "size/blur", variableCollectionId: "device", resolvedType: "FLOAT", valuesByMode: { k: 20, m: 6 } }
+  };
+  const readBoth = (styles: FigmaStyle[]) => normalizeFigmaVariables({ variableCollections: collections, variables: all, styles });
+  const both: FigmaStyle = { type: "EFFECT", name: "Card", effects: [shadow({ boundVariables: { color: alias("bg"), radius: alias("blur") } })] };
+  const card = (css: string, selector: string) => css.split(`\n${selector} {\n`)[1]?.split("}")[0].match(/--shadow-card: ([^;]+);/)?.[1];
+
+  it("adds a value for each pair of modes", () => {
+    const tokens = readBoth([both]);
+    expect(isDesignTokenArray(JSON.parse(renderTokensJson(tokens)))).toBe(true);
+    const css = `\n${renderCssVariables(tokens)}`;
+    const [dark, light, desktop, mobile] = ["dark", "light", "desktop", "mobile"].map((mode) => `[data-theme~="${mode}"]`);
+    expect(card(css, ":root")).toBe("0px 4px 20px -2px #ffffff");
+    expect(card(css, dark)).toBe("0px 4px 20px -2px #000000");
+    expect(card(css, mobile)).toBe("0px 4px 6px -2px #ffffff");
+    expect(card(css, desktop)).toBe("0px 4px 20px -2px #ffffff");
+    expect(card(css, dark + mobile)).toBe("0px 4px 6px -2px #000000");
+    expect(card(css, dark + desktop)).toBe("0px 4px 20px -2px #000000");
+    expect(card(css, light)).toBe("0px 4px 20px -2px #ffffff");
+    expect(renderTheme(tokens)).toContain('"dark mobile": {');
+    expect(renderScssVariables(tokens)).toContain('"dark mobile": (');
+    expect(JSON.parse(renderDtcgJson(tokens)).shadow.Card.$extensions["figma-token"].combinations).toHaveLength(4);
+  });
+
+  it("keeps collections that share one mode name apart", () => {
+    const names = (id: string, first: string, second: string) => ({ id, name: id, defaultModeId: "a", modes: [{ modeId: "a", name: first }, { modeId: "b", name: second }] });
+    const read = (one: string[], two: string[]) => `\n${renderCssVariables(normalizeFigmaVariables({
+      variableCollections: { c: names("c", one[0], one[1]), s: names("s", two[0], two[1]) },
+      variables: {
+        bg: { name: "color/bg", variableCollectionId: "c", resolvedType: "COLOR", valuesByMode: { a: rgb(1), b: rgb(0) } },
+        blur: { name: "size/blur", variableCollectionId: "s", resolvedType: "FLOAT", valuesByMode: { a: 20, b: 6 } }
+      },
+      styles: [both]
+    }), { modeSelector: ".{mode}" })}`;
+    const css = read(["Default", "Dark"], ["Default", "Compact"]);
+    expect(card(css, ".compact.dark")).toBe("0px 4px 6px -2px #000000");
+    expect(card(css, ".default")).toBe("0px 4px 20px -2px #ffffff");
+    expect(css).not.toContain(".default.");
+    // The same modes switch together, so no combination is needed.
+    expect(read(["Light", "Dark"], ["Light", "Dark"])).not.toMatch(/\.dark\.|\.light\./);
+  });
+
+  it("finds values that change only when both modes are on", () => {
+    const variables = {
+      base: { name: "color/base", variableCollectionId: "device", resolvedType: "COLOR", valuesByMode: { k: rgb(1), m: rgb(0) } },
+      bg: { name: "color/bg", variableCollectionId: "theme", resolvedType: "COLOR", valuesByMode: { l: rgb(1), d: alias("base") } }
+    };
+    const css = `\n${renderCssVariables(normalizeFigmaVariables({ variableCollections: collections, variables, styles: [{ type: "EFFECT", name: "Card", effects: [shadow({ boundVariables: { color: alias("bg") } })] }] }), { modeSelector: ".{mode}" })}`;
+    expect(card(css, ".dark.mobile")).toBe("0px 4px 12px -2px #000000");
+    expect(card(css, ".light.mobile")).toBe("0px 4px 12px -2px #ffffff");
+  });
+
+  it("joins selectors of any shape", () => {
+    const tokens = readBoth([both]);
+    expect(renderCssVariables(tokens, { modeSelector: ".{mode}" })).toContain("\n.dark.mobile {\n");
+    expect(renderCssVariables(tokens, { modeSelector: "html.{mode}" })).toContain("\n:is(html.dark):is(html.mobile) {\n");
+    expect(renderCssVariables(tokens, { modeSelector: "@media (prefers-color-scheme: {mode})" }))
+      .toContain('@media (prefers-color-scheme: dark) {\n  [data-theme~="mobile"] {\n    --shadow-card: 0px 4px 6px -2px #000000;\n  }\n}\n');
+  });
+
+  it("adds nothing when one collection decides the value", () => {
+    const one = readBoth([{ type: "EFFECT", name: "Card", effects: [shadow({ boundVariables: { color: alias("bg") } })] }]);
+    expect(one.some(({ combinations }) => combinations)).toBe(false);
+  });
+});

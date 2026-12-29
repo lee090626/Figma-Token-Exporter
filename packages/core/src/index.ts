@@ -1,3 +1,4 @@
+import { readCombinations, type ModeGroup } from "./modes.js";
 import {
   colorBinding, isShadowValue, isTypographyValue, readStyleValue, styleCollections, stylePath, styleTokenTypes, typographyEntries,
   type ColorValue, type FigmaStyle, type ReadField, type ShadowLayer, type TypographyValue
@@ -19,6 +20,12 @@ export interface TokenModeValue {
   alias?: string;
 }
 
+/** Value while several modes from different collections are on, such as Dark and Mobile. */
+export interface TokenCombination {
+  names: string[];
+  value: TokenValue;
+}
+
 export interface DesignToken {
   name: string;
   path: string[];
@@ -31,6 +38,8 @@ export interface DesignToken {
   mode?: string;
   /** Values in the collection's other modes. Absent when the collection has one mode. */
   modes?: TokenModeValue[];
+  /** Set only when modes of different collections change the value together. */
+  combinations?: TokenCombination[];
   description?: string;
 }
 
@@ -78,6 +87,10 @@ const isModeValueArray = (type: unknown, value: unknown): boolean =>
   Array.isArray(value) && value.every((mode) =>
     isRecord(mode) && typeof mode.name === "string" && isTokenValue(type, mode.value) && isOptionalString(mode.alias));
 
+const isCombinationArray = (type: unknown, value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) =>
+    isRecord(item) && Array.isArray(item.names) && item.names.length > 1 && item.names.every((name) => typeof name === "string") && isTokenValue(type, item.value));
+
 // Path parts repeat across tokens and output formats. Callers must not modify a cached array.
 const memoize = <T>(compute: (value: string) => T) => {
   const cache = new Map<string, T>();
@@ -114,7 +127,8 @@ export function isDesignTokenArray(value: unknown): value is DesignToken[] {
     tokenTypes.includes(token.type as TokenType) &&
     isTokenValue(token.type, token.value) &&
     isOptionalString(token.alias) && isOptionalString(token.mode) &&
-    (token.modes === undefined || isModeValueArray(token.type, token.modes))
+    (token.modes === undefined || isModeValueArray(token.type, token.modes)) &&
+    (token.combinations === undefined || isCombinationArray(token.type, token.combinations))
   );
 }
 
@@ -283,8 +297,9 @@ function collectionModes(collection: RecordValue | undefined): RecordValue[] {
   return Array.isArray(collection?.modes) ? collection.modes.filter(isRecord) : [];
 }
 
-function modeIdNamed(collection: RecordValue | undefined, name: string): string | undefined {
-  const modeId = collectionModes(collection).find((mode) => typeof mode.name === "string" && modeKey(mode.name) === modeKey(name))?.modeId;
+function modeIdNamed(collection: RecordValue | undefined, names: readonly string[]): string | undefined {
+  const keys = names.map(modeKey);
+  const modeId = collectionModes(collection).find((mode) => typeof mode.name === "string" && keys.includes(modeKey(mode.name)))?.modeId;
   return typeof modeId === "string" ? modeId : undefined;
 }
 
@@ -299,7 +314,7 @@ function collectionFor(variable: RecordValue, collections: RecordValue): RecordV
     : undefined;
 }
 
-function resolveValue(variables: RecordValue, collections: RecordValue, variable: RecordValue, modeId: string, onWarning?: (name: string, reason: Exclude<AliasWarningReason, "alias-type-mismatch">) => void, sameModeName?: string, seen = new Set<unknown>()): unknown {
+function resolveValue(variables: RecordValue, collections: RecordValue, variable: RecordValue, modeId: string, onWarning?: (name: string, reason: Exclude<AliasWarningReason, "alias-type-mismatch">) => void, modeNames: readonly string[] = [], seen = new Set<unknown>()): unknown {
   const values = isRecord(variable.valuesByMode) ? variable.valuesByMode : {};
   const name = typeof variable.name === "string" ? variable.name : modeId;
   if (!(modeId in values)) {
@@ -318,14 +333,14 @@ function resolveValue(variables: RecordValue, collections: RecordValue, variable
     onWarning?.(name, "alias-target-missing");
     return undefined;
   }
-  // sameModeName is set for non-default modes: the exported theme switches every collection with that mode name at once.
+  // modeNames holds the modes that are on, except for defaults: the exported theme switches every collection with that mode name at once.
   // Figma resolves an alias into another collection with that collection's own mode (its default unless set explicitly).
   const targetValues = isRecord(target.valuesByMode) ? target.valuesByMode : {};
   const targetCollection = collectionFor(target, collections);
   const targetModeId = target.variableCollectionId === variable.variableCollectionId
     ? modeId
-    : pickModeId(targetCollection, targetValues, sameModeName ? modeIdNamed(targetCollection, sameModeName) : undefined);
-  return resolveValue(variables, collections, target, targetModeId ?? modeId, onWarning, sameModeName, seen);
+    : pickModeId(targetCollection, targetValues, modeIdNamed(targetCollection, modeNames));
+  return resolveValue(variables, collections, target, targetModeId ?? modeId, onWarning, modeNames, seen);
 }
 
 interface ClassifiedVariable {
@@ -487,7 +502,7 @@ function otherModeValues(name: string, type: TokenType, variable: RecordValue, v
   for (const { modeId, name: modeName } of collectionModes(collectionFor(variable, collections))) {
     if (typeof modeId !== "string" || typeof modeName !== "string" || modeId === defaultModeId || !(modeId in values)) continue;
     const label = `${name} (mode: ${modeName})`;
-    const rawValue = resolveValue(variables, collections, variable, modeId, (_, reason) => warnAlias(label, reason), modeName);
+    const rawValue = resolveValue(variables, collections, variable, modeId, (_, reason) => warnAlias(label, reason), [modeName]);
     const value = normalizeValue(rawValue, type);
     if (value === undefined) {
       if (rawValue !== undefined) warnAlias(label, "alias-type-mismatch");
@@ -572,22 +587,23 @@ function normalizeStyles(styles: FigmaStyle[], tokens: DesignToken[], variables:
   return result;
 }
 
-const styleReader = (variables: RecordValue, collections: RecordValue, modeName?: string): ReadField => (binding, type, raw) => {
+const styleReader = (variables: RecordValue, collections: RecordValue, modeNames: readonly string[] = []): ReadField => (binding, type, raw) => {
   const target = isRecord(binding) && typeof binding.id === "string" ? variables[binding.id] : undefined;
   if (isRecord(target)) {
     const collection = collectionFor(target, collections);
     const values = isRecord(target.valuesByMode) ? target.valuesByMode : {};
-    const modeId = pickModeId(collection, values, modeName === undefined ? undefined : modeIdNamed(collection, modeName));
-    const value = modeId ? normalizeValue(resolveValue(variables, collections, target, modeId, undefined, modeName), type) : undefined;
+    const modeId = pickModeId(collection, values, modeIdNamed(collection, modeNames));
+    const value = modeId ? normalizeValue(resolveValue(variables, collections, target, modeId, undefined, modeNames), type) : undefined;
     if (value !== undefined) return value;
   }
   return normalizeValue(raw, type);
 };
 
 /** Values of a style in every mode its variables can switch to. */
-function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, variables: RecordValue, collections: RecordValue): Pick<DesignToken, "mode" | "modes"> {
+function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, variables: RecordValue, collections: RecordValue): Pick<DesignToken, "mode" | "modes" | "combinations"> {
   let defaultMode: string | undefined;
   const names = new Map<string, string>();
+  const groups = new Map<unknown, ModeGroup>();
   const seen = new Set<unknown>();
   const visit = (item: unknown): void => {
     if (Array.isArray(item)) { for (const child of item) visit(child); return; }
@@ -601,6 +617,8 @@ function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, varia
     const modes = collectionModes(collection).filter((mode) => typeof mode.name === "string" && typeof mode.modeId === "string" && mode.modeId in values);
     if (modes.length > 1) {
       const defaultId = pickModeId(collection, values);
+      const modeNames = modes.map((mode) => mode.name as string);
+      groups.set(collection, { defaultName: modeNames[modes.findIndex((mode) => mode.modeId === defaultId)] ?? modeNames[0], names: modeNames });
       for (const mode of modes) {
         if (mode.modeId === defaultId) defaultMode ??= mode.name as string;
         else if (!names.has(modeKey(mode.name as string))) names.set(modeKey(mode.name as string), mode.name as string);
@@ -610,12 +628,19 @@ function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, varia
   };
   visit([style.boundVariables, style.effects, style.paints]);
   if (defaultMode !== undefined) names.delete(modeKey(defaultMode));
+  const readModes = (modeNames: string[]): TokenValue | undefined => {
+    const modeValue = readStyleValue(style, styleReader(variables, collections, modeNames));
+    return isTokenValue(type, modeValue) ? modeValue as TokenValue : undefined;
+  };
+  const { groups: used, combinations } = readCombinations([...groups.values()], modeKey, readModes);
+  // With several groups, every default needs a block too: a "desktop" element can sit inside a "mobile" one.
+  for (const { defaultName } of used) if (defaultName !== defaultMode) names.set(modeKey(defaultName), defaultName);
   const modes = [...names.values()].flatMap((name): TokenModeValue[] => {
-    const modeValue = readStyleValue(style, styleReader(variables, collections, name));
-    return isTokenValue(type, modeValue) ? [{ name, value: modeValue as TokenValue }] : [];
+    const modeValue = readModes([name]);
+    return modeValue === undefined ? [] : [{ name, value: modeValue }];
   });
-  const changes = modes.some((mode) => JSON.stringify(mode.value) !== JSON.stringify(value));
-  return changes ? { ...(defaultMode === undefined ? {} : { mode: defaultMode }), modes } : {};
+  const changes = [...modes, ...combinations].some((mode) => JSON.stringify(mode.value) !== JSON.stringify(value));
+  return changes ? { ...(defaultMode === undefined ? {} : { mode: defaultMode }), modes, ...(combinations.length ? { combinations } : {}) } : {};
 }
 
 /**
@@ -773,6 +798,25 @@ function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, ModeVa
   }))]));
 }
 
+/** Mode keys joined with a space → token values while all of those modes are on. Fewer modes come first, so more specific values win. */
+function groupByCombination(tokens: DesignToken[]): Map<string, { keys: string[]; group: Map<DesignToken, ModeValue> }> {
+  const result = new Map<string, { keys: string[]; group: Map<DesignToken, ModeValue> }>();
+  for (const token of tokens) {
+    for (const { names, value } of token.combinations ?? []) {
+      const keys = names.map(modeKey).sort(compareText);
+      const id = keys.join(" ");
+      const entry = result.get(id) ?? { keys, group: new Map<DesignToken, ModeValue>() };
+      entry.group.set(token, { value });
+      result.set(id, entry);
+    }
+  }
+  return new Map([...result].sort(([, a], [, b]) => a.keys.length - b.keys.length));
+}
+
+/** Every mode and combination, for outputs that list values by name. */
+const namedGroups = (tokens: DesignToken[]): Array<[string, Map<DesignToken, ModeValue>]> =>
+  [...groupByMode(tokens), ...[...groupByCombination(tokens)].map(([id, { group }]): [string, Map<DesignToken, ModeValue>] => [id, group])];
+
 function assertUniqueNames(tokens: DesignToken[], nameFor: (token: DesignToken) => string) {
   const seen = new Map<string, DesignToken>();
   for (const token of tokens) {
@@ -807,20 +851,33 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
     return [declaration, `  ${nameFor(token)}-letter-spacing: ${letterSpacing};`, ...(textTransform ? [`  ${nameFor(token)}-text-transform: ${textTransform};`] : [])].join("\n");
   };
   const block = (selector: string, lines: string[]) => `${selector} {\n${lines.join("\n")}\n}\n`;
-  const modeBlock = (key: string, lines: string[]) => {
-    if (!modeSelector.trim().startsWith("@media")) return block(selectorFor(modeSelector, key), lines);
+  const conditionFor = (key: string): { media?: string; selector?: string } => {
+    if (!modeSelector.trim().startsWith("@media")) return { selector: selectorFor(modeSelector, key) };
     // Systems only report light and dark, so other modes, such as "compact", still need an attribute.
     const scheme = /^(light|dark)(-mode|-theme)?$/.exec(key)?.[1];
     const isScheme = modeSelector.includes("prefers-color-scheme");
-    if (isScheme && !scheme) return block(selectorFor(defaultModeSelector, key), lines);
-    return block(modeSelector.trim().replaceAll("{mode}", () => isScheme && scheme ? scheme : key), ["  :root {", ...lines.map((text) => text.replace(/^/gm, "  ")), "  }"]);
+    if (isScheme && !scheme) return { selector: selectorFor(defaultModeSelector, key) };
+    return { media: modeSelector.trim().replaceAll("{mode}", () => isScheme && scheme ? scheme : key) };
+  };
+  const modeBlock = (keys: string[], lines: string[]) => {
+    const conditions = keys.map(conditionFor);
+    const selectors = conditions.flatMap(({ selector }) => selector ?? []);
+    const media = conditions.flatMap((condition) => condition.media ?? []);
+    // Selectors such as "[data-theme]" can follow each other; :is() joins any others, such as "html.dark".
+    const canFollow = selectors.every((selector) => /^(\[[^\]]+\]|[.:][^\s,>+~]+)$/.test(selector.trim()));
+    const selector = selectors.length < 2 ? selectors[0] ?? ":root" : selectors.map((item) => canFollow ? item.trim() : `:is(${item.trim()})`).join("");
+    const indent = (text: string) => text.replace(/^(?=.)/gm, "  ");
+    return media.reduceRight((inner, query) => `${query} {\n${indent(inner)}}\n`, block(selector, lines));
   };
   const blocks = [block(root, tokens.map((token) => line(token, token)))];
 
   for (const [key, group] of groupByMode(tokens)) {
     // var() is computed where it is declared, so tokens that only point to a switched token must be declared again here.
     // Without this, a nested element with its own mode would inherit the outer mode's value.
-    blocks.push(modeBlock(key, [...group].map(([token, value]) => line(token, value))));
+    blocks.push(modeBlock([key], [...group].map(([token, value]) => line(token, value))));
+  }
+  for (const { keys, group } of groupByCombination(tokens).values()) {
+    blocks.push(modeBlock(keys, [...group].map(([token, value]) => line(token, value))));
   }
   return blocks.join("\n");
 }
@@ -862,10 +919,10 @@ export function renderScssVariables(tokens: DesignToken[]): string {
   if (tokens.some(({ type }) => type === "typography")) {
     lines.push("", "@mixin typography($style) {", "  @each $property, $value in $style {", "    #{$property}: $value;", "  }", "}");
   }
-  const groups = groupByMode(tokens);
+  const groups = namedGroups(tokens);
   // A comma would end the map entry, so font lists need parentheses.
   const mapValue = (value: string) => value.includes(",") ? `(${value})` : value;
-  if (groups.size) {
+  if (groups.length) {
     lines.push("", "$token-modes: (");
     for (const [key, group] of groups) {
       lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${mapValue(format(token, value))},`), "  ),");
@@ -928,7 +985,8 @@ function dtcgToken(token: DesignToken, findAlias: ReturnType<typeof aliasFinder>
   if (token.modes?.length) {
     const modes = createRecord();
     for (const mode of token.modes) modes[mode.name] = render(mode);
-    result.$extensions = { "figma-token": { ...(token.mode === undefined ? {} : { mode: token.mode }), modes } };
+    const combinations = token.combinations?.map(({ names, value }) => ({ modes: names, value: dtcgValue(token, value) }));
+    result.$extensions = { "figma-token": { ...(token.mode === undefined ? {} : { mode: token.mode }), modes, ...(combinations?.length ? { combinations } : {}) } };
   }
   return result;
 }
@@ -974,8 +1032,8 @@ export function renderTheme(tokens: DesignToken[], exportName = "theme"): string
   };
   const constant = (name: string, value: RecordValue) => `export const ${name} = ${JSON.stringify(value, null, 2)} as const;\n`;
   const theme = constant(exportName, nest(tokens.map((token) => [token, token])));
-  const groups = groupByMode(tokens);
-  if (!groups.size) return theme;
+  const groups = namedGroups(tokens);
+  if (!groups.length) return theme;
   const modes = createRecord();
   for (const [key, group] of groups) modes[key] = nest(group);
   return `${theme}\n${constant(`${exportName}Modes`, modes)}`;

@@ -78,7 +78,7 @@ npx figma-token --check --only variables.css,theme.ts
 
 ## Modes And Aliases
 
-CSS and Tailwind output puts the default mode in `:root` / `@theme` and every mode in its own `[data-theme~="dark"]` block. Aliases become `var(--…)`. Use another selector, such as a `.dark` class, with `--mode-selector`, and pass the same option to `--check`:
+CSS and Tailwind output puts the default mode in `:root` / `@theme` and every mode in its own `[data-theme~="dark"]` block. Turn on modes of several collections on the same element, as in `data-theme="dark mobile"`. Aliases become `var(--…)`. Use another selector, such as a `.dark` class, with `--mode-selector`, and pass the same option to `--check`:
 
 ```bash
 npx figma-token --mode-selector '.{mode}'
