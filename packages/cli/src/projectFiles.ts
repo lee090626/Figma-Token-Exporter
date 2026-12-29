@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { lstat, readdir, readFile } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { configFileName } from "./config.js";
 import { tokenFileNames } from "./exportTokens.js";
 
 export interface SourceFile {
@@ -32,13 +33,24 @@ async function listFiles(cwd: string): Promise<string[]> {
   const root = (await git(cwd, ["rev-parse", "--show-toplevel"]))?.replace(/\r?\n$/, "");
   const names = root ? await git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) : undefined;
   if (!root || names === undefined) return walk(cwd);
-  return [...new Set(names.split("\0").filter(Boolean))].map((name) => resolve(root, name));
+  const paths = [...new Set(names.split("\0").filter(Boolean))].map((name) => resolve(root, name));
+  // Git can ignore the whole project, such as a home folder kept in a repository.
+  return paths.some((path) => isInside(path, cwd)) ? paths : walk(cwd);
+}
+
+const isInside = (path: string, folder: string) => path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+
+/** Leaves out packages with their own config, which use their own tokens. */
+function withoutOtherProjects(paths: string[], cwd: string): string[] {
+  const others = paths.filter((path) => basename(path) === configFileName).map(dirname).filter((folder) => folder !== cwd && !isInside(cwd, folder));
+  return others.length ? paths.filter((path) => !others.some((folder) => isInside(path, folder))) : paths;
 }
 
 /** Reads style and script files, without the token files this CLI generates. */
-export async function* readSourceFiles(cwd: string, outputFolder: string): AsyncGenerator<SourceFile> {
+export async function* readSourceFiles(folder: string, outputFolder: string): AsyncGenerator<SourceFile> {
+  const cwd = resolve(folder);
   const generated = new Set<string>(tokenFileNames.map((name) => resolve(outputFolder, name)));
-  const paths = (await listFiles(cwd)).filter((path) => extensions.has(extname(path).toLowerCase()) && !generated.has(path)).sort();
+  const paths = withoutOtherProjects(await listFiles(cwd), cwd).filter((path) => extensions.has(extname(path).toLowerCase()) && !generated.has(path)).sort();
   for (const path of paths) {
     try {
       const info = await lstat(path);
