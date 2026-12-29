@@ -9,6 +9,7 @@ import {
   renderTailwindTheme,
   renderTheme,
   renderTokensJson,
+  unknownTokenType,
   upgradeLegacyTokens,
   type DesignToken
 } from "@lee090626/core";
@@ -16,13 +17,23 @@ import { writeFilesAtomically } from "./writeFiles.js";
 
 export const tokenFileNames = ["tokens.json", "theme.ts", "variables.css", "tokens.scss", "tailwind.css", "tokens.dtcg.json"] as const;
 type TokenFileName = (typeof tokenFileNames)[number];
-type TokenFiles = Record<TokenFileName, string>;
+type TokenFiles = Partial<Record<TokenFileName, string>>;
 
 export interface ExportTokensOptions {
   input: string;
   output?: string;
   dryRun?: boolean;
   modeSelector?: string;
+  /** Files to generate or check. All of them when absent. */
+  only?: TokenFileName[];
+}
+
+/** Reads a comma-separated list such as "variables.css,theme.ts". */
+export function parseFileNames(value: string): TokenFileName[] {
+  const names = value.split(",").map((name) => name.trim()).filter(Boolean);
+  const unknown = names.find((name) => !(tokenFileNames as readonly string[]).includes(name));
+  if (unknown !== undefined || !names.length) throw new Error(`Unknown token file: ${unknown ?? value}. Choose from ${tokenFileNames.join(", ")}`);
+  return tokenFileNames.filter((name) => names.includes(name));
 }
 
 export function defaultOutputDirectory(cwd = process.cwd()): string {
@@ -61,27 +72,32 @@ async function readPluginTokens(input: string): Promise<{ inputPath: string; tok
   }
   if (isDesignTokenArray(raw)) return { inputPath, tokens: raw };
   const legacy = upgradeLegacyTokens(raw);
+  const unknownType = legacy ? undefined : unknownTokenType(raw);
+  if (unknownType) throw new Error(`Unknown token type "${unknownType}" in ${inputPath}\nUpdate the CLI: npm install -D figma-token@latest`);
   if (!legacy) throw new Error(`Unsupported input: expected Plugin tokens.json: ${inputPath}`);
   return { inputPath, tokens: legacy };
 }
 
-function renderTokenFiles(tokens: DesignToken[], modeSelector?: string): TokenFiles {
-  return {
-    "tokens.json": renderTokensJson(tokens),
-    "theme.ts": renderTheme(tokens),
-    "variables.css": renderCssVariables(tokens, { modeSelector }),
-    "tokens.scss": renderScssVariables(tokens),
-    "tailwind.css": renderTailwindTheme(tokens, { modeSelector }),
-    "tokens.dtcg.json": renderDtcgJson(tokens)
-  };
-}
+const renderers: Record<TokenFileName, (tokens: DesignToken[], modeSelector?: string) => string> = {
+  "tokens.json": (tokens) => renderTokensJson(tokens),
+  "theme.ts": (tokens) => renderTheme(tokens),
+  "variables.css": (tokens, modeSelector) => renderCssVariables(tokens, { modeSelector }),
+  "tokens.scss": (tokens) => renderScssVariables(tokens),
+  "tailwind.css": (tokens, modeSelector) => renderTailwindTheme(tokens, { modeSelector }),
+  "tokens.dtcg.json": (tokens) => renderDtcgJson(tokens)
+};
+
+const renderTokenFiles = (tokens: DesignToken[], { modeSelector, only = [...tokenFileNames] }: ExportTokensOptions): TokenFiles =>
+  Object.fromEntries(only.map((name) => [name, renderers[name](tokens, modeSelector)]));
+
+const entriesOf = (files: TokenFiles) => Object.entries(files) as Array<[TokenFileName, string]>;
 
 async function prepareTokenFiles(options: ExportTokensOptions): Promise<PreparedTokenFiles> {
   const { inputPath, tokens } = await readPluginTokens(options.input);
   return {
     inputPath,
     outputPath: resolveOutputDirectory(options.output),
-    files: renderTokenFiles(tokens, options.modeSelector)
+    files: renderTokenFiles(tokens, options)
   };
 }
 
@@ -92,7 +108,7 @@ async function writeTokenFiles(outputPath: string, files: TokenFiles): Promise<v
     throw new Error(`Cannot create output directory: ${outputPath}`);
   }
   await writeFilesAtomically(
-    tokenFileNames.map((filename) => ({ path: join(outputPath, filename), contents: files[filename] })),
+    entriesOf(files).map(([filename, contents]) => ({ path: join(outputPath, filename), contents })),
     (path) => new Error(`Cannot write token file: ${path}`)
   );
 }
@@ -103,7 +119,7 @@ export async function exportTokenFiles(options: ExportTokensOptions, log = conso
     log(`Input: ${result.inputPath}`);
     log(`Output: ${result.outputPath}`);
     log("Would generate:");
-    for (const filename of tokenFileNames) log(`- ${filename}`);
+    for (const [filename] of entriesOf(result.files)) log(`- ${filename}`);
     return result;
   }
   await writeTokenFiles(result.outputPath, result.files);
@@ -114,7 +130,7 @@ export async function exportTokenFiles(options: ExportTokensOptions, log = conso
 export async function checkTokenFiles(options: Omit<ExportTokensOptions, "dryRun">, log = console.log): Promise<0 | 1> {
   const result = await prepareTokenFiles(options);
   const outdated: string[] = [];
-  for (const filename of tokenFileNames) {
+  for (const [filename, expected] of entriesOf(result.files)) {
     const path = join(result.outputPath, filename);
     let contents: string;
     try {
@@ -126,7 +142,7 @@ export async function checkTokenFiles(options: Omit<ExportTokensOptions, "dryRun
       }
       throw new Error(`Cannot read token file: ${path}`);
     }
-    if (contents !== result.files[filename]) outdated.push(`- ${filename}: changed`);
+    if (contents !== expected) outdated.push(`- ${filename}: changed`);
   }
   if (outdated.length === 0) {
     log("Token files are up to date.");

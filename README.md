@@ -54,10 +54,11 @@ npx figma-token
 npx figma-token --check
 npx figma-token --dry-run
 npx figma-token --out src/tokens
+npx figma-token --only variables.css,theme.ts
 npx figma-token ./figma-export.json
 ```
 
-입력 파일을 생략하면 현재 프로젝트의 `./tokens.json`을 사용합니다.
+입력 파일을 생략하면 현재 프로젝트의 `./tokens.json`을 사용합니다. `--only`로 필요한 파일만 만들 수 있고, `--check`에도 같은 옵션을 붙입니다.
 
 ## 일반 사용자: Plugin
 
@@ -77,6 +78,21 @@ npx figma-token ./figma-export.json
 - 테마가 여러 개면 같은 요소에 함께 적으세요. mode마다 다른 테마의 토큰을 가리키는 값은 안쪽 요소에서 한 테마만 바꾸면 따라가지 않습니다.
 - 여러 컬렉션에 같은 이름이 있으면 `--color-mobile-bg`처럼 컬렉션 이름을 붙여 구분합니다.
 - 라이브러리 변수를 가리키는 alias는 라이브러리의 기본 mode 값으로 나갑니다. 라이브러리 변수 자체는 라이브러리 파일에서 내보내세요.
+
+## 글자와 투명도
+
+- 줄 높이와 자간은 Figma가 적용하는 대로 px로 나갑니다. 줄 높이가 4보다 작으면(`1.5`) 배수로 보고 단위를 붙이지 않습니다.
+- 글자 굵기는 숫자와 `Semi Bold` 같은 스타일 이름을 모두 받아 숫자로 내보냅니다. `Bold Italic`처럼 기울임이 섞인 이름은 건너뜁니다.
+- 글꼴 이름은 필요할 때 따옴표를 붙입니다. `Inter, sans-serif`처럼 쉼표로 이은 목록도 됩니다.
+- Tailwind에서는 `--font-*`, `--font-weight-*`, `--leading-*`, `--tracking-*`로 나갑니다.
+- Figma는 opacity 변수 `50`을 50%로 적용하므로 `0.5`로 바꿔 내보냅니다. 파일의 opacity가 모두 1 이하면 이미 코드용 값으로 보고 그대로 둡니다.
+
+## 0.4로 올릴 때
+
+- CLI를 먼저 올리세요. 0.2.1 이하는 글자 토큰이 든 `tokens.json`을 읽지 못합니다.
+- Plugin에서 다시 받으면 `font/size/body`, `body/fontSize`처럼 타입이 되풀이되던 글자 크기 이름이 `--font-size-body`로 짧아집니다. 같은 이름이 이미 있으면 긴 이름을 그대로 씁니다.
+- 1보다 큰 opacity 값은 100으로 나눠집니다. 코드에서 직접 나누고 있었다면 그 부분을 지우세요.
+- CLI와 Plugin의 버전을 맞추려고 CLI는 0.3을 건너뛰었습니다.
 
 ## 0.1에서 올릴 때
 
@@ -133,8 +149,8 @@ jobs:
 
 `tokens-json`은 normalized token 배열을, 나머지 포맷은 이 배열만 입력으로 변환합니다. `--dry-run`은 입력과 snapshot을 읽고 diff를 출력하지만 파일은 쓰지 않습니다.
 
-Phase 1 지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontSize`, `opacity`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
+지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `opacity`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
 
 REST API에는 Enterprise 조직의 Full seat, file 접근 권한과 `file_variables:read` scope가 필요합니다. 일반 사용자는 Plugin 방식을 사용합니다. Alias target에 선택된 mode 값이 없으면 다른 mode로 대체하지 않고 skip하며 warning을 출력합니다.
 
-Android/iOS export, typography/shadow/fontWeight/lineHeight, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.
+Android/iOS export, shadow, 여러 속성을 묶은 typography 스타일, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.

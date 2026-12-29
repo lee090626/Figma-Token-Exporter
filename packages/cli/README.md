@@ -47,6 +47,13 @@ npx figma-token --check
 npx figma-token --check --out ./src/tokens
 ```
 
+Generate or check only the files you use:
+
+```bash
+npx figma-token --only variables.css,theme.ts
+npx figma-token --check --only variables.css,theme.ts
+```
+
 `--check` and `--dry-run` cannot be used together. The old `check` subcommand is not supported.
 
 ## Modes And Aliases
@@ -59,6 +66,14 @@ npx figma-token --check --mode-selector '.{mode}'
 ```
 
 `theme.ts` also exports `themeModes`, `tokens.scss` adds a `$token-modes` map, and `tokens.dtcg.json` stores modes under `$extensions["figma-token"]`.
+
+## Typography And Opacity
+
+`fontFamily`, `fontWeight`, `lineHeight`, and `letterSpacing` are exported next to `fontSize`. Tailwind output uses `--font-*`, `--font-weight-*`, `--leading-*`, and `--tracking-*`. Line heights are px; values below 4, such as `1.5`, stay unitless. Figma opacity values such as `50` become `0.5`; when every opacity in the file is 1 or below, they stay unchanged.
+
+## Upgrading To 0.4
+
+Update the CLI before using a `tokens.json` from Plugin 0.4: older versions reject typography tokens. After a new Plugin export, `font/size/body` and `body/fontSize` become `--font-size-body` unless that name is taken, and opacity values above 1 are divided by 100. The CLI skipped 0.3 to share one version number with the Plugin.
 
 ## Upgrading From 0.1
 

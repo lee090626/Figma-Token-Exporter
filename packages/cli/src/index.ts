@@ -22,6 +22,7 @@ const program = new Command()
   .option("--out <directory>", "출력 폴더 (default: ./figma-token-output)")
   .option("--dry-run", "파일을 쓰지 않고 생성 결과를 확인")
   .option("--check", "현재 토큰 파일이 최신인지 확인")
+  .option("--only <files>", "만들거나 확인할 파일, 쉼표로 구분 (예: variables.css,theme.ts)")
   .option("--mode-selector <selector>", "mode별 CSS 선택자, {mode} 자리에 mode 이름 (default: [data-theme~=\"{mode}\"])")
   .action(async (input, options) => {
     const exitCode = await runDefaultWorkflow(input, options);
