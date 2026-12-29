@@ -73,16 +73,22 @@ describe("migrate", () => {
 
   it("moves sync options into the config", async () => {
     await write("package.json", '{\n  "scripts": { "tokens": "figma-token sync --output ./design/tokens.json && figma-token sync --format variables-css --output ./src/variables.css --mode-selector \'.{mode}\'" }\n}\n');
-    await write(".github/workflows/a.yml", `- run: npx figma-token@1.0.0 sync --check --format=variables-css --output src/variables.css --mode-selector '.{mode}' --file-key ${secret}\n  env: {}\n`);
+    await write(".github/workflows/a.yml", `- run: npx figma-token@1.0.0 sync --check --format=variables-css --output src/variables.css --mode-selector '.{mode}'\n  env: {}\n`);
     await write(".figma-token/snapshot.json", []);
     expect(await usesConfig(cwd)).toBe(false);
     expect(await run()).toContain("Delete .figma-token/snapshot.json");
     expect(await readConfig(cwd)).toMatchObject({ input: "design/tokens.json", out: "src", files: ["variables.css"], modeSelector: ".{mode}" });
     expect(await read("package.json")).toBe('{\n  "scripts": { "tokens": "figma-token sync" }\n}\n');
-    expect(await read(".github/workflows/a.yml")).toBe(`- run: npx figma-token@1 sync --check --file-key ${secret}\n  env: {}\n`);
+    expect(await read(".github/workflows/a.yml")).toBe(`- run: npx figma-token@1 sync --check\n  env: {}\n`);
     await expect(access(join(cwd, ".figma-token/snapshot.json"))).rejects.toThrow();
     expect(await usesConfig(cwd)).toBe(true);
     expect(await run()).toContain("Nothing to change");
+  });
+
+  it("keeps credentials in the command", async () => {
+    await write(".github/workflows/a.yml", `- run: npx --yes figma-token@1.0.0 ${css.slice(12)} --file-key ${secret}\n`);
+    await run();
+    expect(await read(".github/workflows/a.yml")).toBe(`- run: npx --yes figma-token@1 sync --file-key ${secret}\n`);
   });
 
   it("names commands it cannot move and leaves them", async () => {
@@ -111,6 +117,11 @@ describe("migrate", () => {
     ["only one command sets the selector", { "package.json": scripts(`${css} && figma-token sync --format tailwind-css --output src/tailwind.css --mode-selector '.{mode}'`) }],
     ["the config has a unit that sync did not read", { "package.json": scripts(css), "figma-token.config.json": { out: "src", files: ["variables.css"], unit: "rem" } }],
     ["the config has another folder", { "package.json": scripts(css), "figma-token.config.json": { out: "lib", files: ["variables.css"] } }],
+    ["another command names its input", { "package.json": scripts(css, "figma-token design/tokens.json") }],
+    ["another command redirects its output", { "package.json": scripts(css, "figma-token > log.txt") }],
+    ["tokens.json is not from sync", { "package.json": scripts("figma-token sync --output figma-vars.json"), "tokens.json": [token("a/b", 1)] }],
+    ["commands read different Figma files", { "package.json": scripts(`${css} --file-key A`, "figma-token sync --format tailwind-css --output src/tailwind.css --file-key B") }],
+    ["a workspace package runs it", { "package.json": scripts(`pnpm --filter web exec ${css}`) }],
     ["a step runs in another folder", { ".github/workflows/a.yml": `- run: npx ${css}\n  working-directory: web\n` }],
     ["options are on the next lines", { ".github/workflows/a.yml": "- run: >\n    npx figma-token sync\n    --format variables-css\n    --output src/variables.css\n" }],
     ["the installed version is older", { "package.json": { ...scripts(css), devDependencies: { "figma-token": "^1.4.0" } } }]

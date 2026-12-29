@@ -21,9 +21,11 @@ const argument = String.raw`(?:"?\$\{\{[^}\n]*\}\}"?|'[^'\n]*'|[\w./:@=,-]+)`;
 const syncCommand = new RegExp(String.raw`(figma-token(?:@[\w.^~-]+)?[ \t]+sync)((?:[ \t]+${argument})*)(?=[ \t]*(?:$|["&|;\n\r]))`, "gm");
 const anySync = /figma-token(?:@[\w.^~-]+)?[ \t]+sync\b[^\n&;|"]*/g;
 /** Commands in another folder, or with options on the next lines, cannot be moved from here. */
-const elsewhere = /working-directory:|\bcd[ \t]|--(?:prefix|dir|cwd)\b|figma-token[^\n]*[ \t]sync\b[^\n]*\n[ \t]*--\w/;
-/** The CLI without a subcommand, which writes files by the config or its defaults. */
-const plainCommand = /figma-token(?:@[\w.^~-]+)?(?=[ \t]*(?:$|["&|;\n\r])|[ \t]+(?:--|paste\b))/gm;
+const elsewhere = /working-directory:|\b(?:cd|pushd)[ \t]|figma-token[^\n]*[ \t]sync\b[^\n]*\n[ \t]*--\w/;
+/** Anything else in front, such as "pnpm --filter web exec", may run the command somewhere else. */
+const runsHere = /(?:^|[:"&|;-])[ \t]*(?:(?:npx|bunx|yarn(?: dlx)?|pnpm(?: exec| dlx)?)(?: --yes| -y)?[ \t]+)?$/;
+/** Commands that write files by the config or its defaults. */
+const otherCommand = /figma-token(?:@[\w.^~-]+)?(?![\w./-])(?![ \t]+(?:scan|migrate)\b)/;
 
 interface ParsedSync {
   config: { input?: string; out: string; files: [TokenFileName]; modeSelector?: string };
@@ -126,13 +128,16 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   const packageText = commandFiles.find(({ path }) => path === "package.json")?.text;
   let merged: Config | undefined;
   if (configs.length || parsed.length !== total || parsed.includes(undefined)) {
-    const plain = commandFiles.some(({ text }) => text.replace(anySync, "").replace(/"figma-token"\s*:/g, "").match(plainCommand));
-    const ownTokens = await exists(join(cwd, "tokens.json")) && !configs.some((item) => item.input !== undefined);
+    const plain = commandFiles.some(({ text }) => text.replace(anySync, "").replace(/"figma-token"\s*:/g, "").match(otherCommand));
+    const ownTokens = await exists(join(cwd, "tokens.json")) && !configs.some((item) => item.input === "tokens.json");
+    const sources = new Set(parsed.map((item) => item?.rest.filter((word) => word !== "--check" && word !== "--dry-run").join(" ")));
     if (packageText && syncFiles.length && hasOldDependency(packageText)) {
       byHand.push("package.json has an older figma-token. Run npm install -D figma-token@latest, then migrate again.");
     } else if (
       parsed.length === total && !parsed.includes(undefined)
-      && !syncFiles.some(({ text }) => elsewhere.test(text))
+      && !syncFiles.some(({ text }) => elsewhere.test(text) || [...text.matchAll(anySync)].some(({ index }) => !runsHere.test(text.slice(text.lastIndexOf("\n", index) + 1, index))))
+      // One command now writes every file, so all have to read the same Figma file.
+      && sources.size === 1
       // Without a config, these use the defaults and another tokens.json, which a new config would change.
       && (hasConfig || (!plain && !ownTokens))
     ) merged = mergeConfigs(current, hasConfig, configs);
