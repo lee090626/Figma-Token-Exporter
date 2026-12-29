@@ -21,16 +21,14 @@ Figma Plugin에서 현재 파일의 Variables와 Style을 읽어 개발자가 �
 Figma Enterprise에서는 Figma에서 바뀐 토큰이 코드에 반영되지 않았을 때 PR 단계에서 막을 수도 있습니다.
 
 ```bash
-npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css
+npx figma-token sync --check
 ```
 
 ```text
-Added: 0
-Changed: 1
-Removed: 0
-changed color/primary
-Out of date with Figma: ./src/tokens/variables.css (changed)
-Fix: npx figma-token sync --format variables-css --output ./src/tokens/variables.css
+Out of date with Figma: tokens.json (1 token(s) changed)
+- changed color/primary
+Token files are up to date.
+Fix: npx figma-token sync
 ```
 
 GitHub Actions 설정은 [CI drift check](#ci-drift-check)를 참고하세요. Plugin의 "workflow 복사" 버튼으로도 받을 수 있습니다.
@@ -133,7 +131,7 @@ npx figma-token ./figma-export.json
 
 ## Color, Text, Effect style
 
-Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 Variables만 읽습니다.
+Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 Variables만 읽고, `tokens.json`에 있던 Style은 그대로 둡니다.
 
 | Style | CSS | Tailwind |
 |---|---|---|
@@ -191,20 +189,30 @@ npx figma-token --check --out ./src/tokens
 `FIGMA_TOKEN`, `FIGMA_FILE_KEY`를 셸 환경변수로 설정하거나 `--figma-token`, `--file-key` 옵션으로 넘깁니다. CLI는 `.env` 파일을 읽지 않습니다. 이 경로는 숨김 고급 `sync` 명령으로 유지됩니다. CLI 옵션은 환경변수보다 우선합니다.
 
 ```bash
-npx figma-token sync --format tokens-json --output ./tokens.json
-npx figma-token sync --format theme-ts --output ./theme.ts --export-name theme
-npx figma-token sync --format variables-css --output ./variables.css
-npx figma-token sync --format tokens-scss --output ./tokens.scss
-npx figma-token sync --format tailwind-css --output ./tailwind.css
-npx figma-token sync --format tokens-dtcg-json --output ./tokens.dtcg.json
+npx figma-token sync            # tokens.json과 설정한 파일을 갱신
+npx figma-token sync --check    # Figma와 다르면 종료 코드 1
+npx figma-token sync --dry-run
 ```
+
+`figma-token.config.json`이 있으면 그 설정을 씁니다. `--format`, `--output`, `--snapshot`, `--export-name`, `--input`, `--mode-selector`는 1.x에서 계속 동작하지만 2.0에서 없어집니다. `npx figma-token migrate`가 설정 파일로 옮깁니다.
+
+## 2.0 준비
+
+2.0에서 바뀌는 기능을 쓰면 CLI가 stderr에 알려 줍니다. 출력과 종료 코드는 그대로입니다.
+
+```bash
+npx figma-token migrate --dry-run   # 바뀔 내용 보기
+npx figma-token migrate
+```
+
+설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고칩니다. 옮길 수 없는 명령은 고치지 않고 알려 줍니다. 생성되는 파일은 달라지지 않습니다. 무엇이 바뀌는지는 [로드맵](docs/roadmap.md)에 있습니다.
 
 ### CI drift check
 
 `sync --check`는 Figma 최신 Variables로 만든 결과와 저장소의 출력 파일을 비교합니다. 파일을 쓰지 않으며, 다르거나 파일이 없으면 snapshot 대비 변경 토큰 목록을 출력하고 exit code 1로 끝납니다. 고치는 명령(`Fix: …`)도 함께 출력합니다. GitHub Actions에서는 같은 내용을 Job Summary에 표로 남깁니다.
 
 ```bash
-npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css
+npx figma-token sync --check
 ```
 
 ```yaml
@@ -215,13 +223,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css
+      - run: npx figma-token sync --check
         env:
           FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
           FIGMA_FILE_KEY: ${{ secrets.FIGMA_FILE_KEY }}
 ```
 
-`tokens-json`은 normalized token 배열을, 나머지 포맷은 이 배열만 입력으로 변환합니다. `--dry-run`은 입력과 snapshot을 읽고 diff를 출력하지만 파일은 쓰지 않습니다.
+`--dry-run`은 바뀔 토큰을 보여 주고 파일은 쓰지 않습니다.
 
 지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `opacity`와 Style에서 온 `typography`, `shadow`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
 

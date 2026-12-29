@@ -2,10 +2,12 @@
 import { createRequire } from "node:module";
 import { Command, InvalidArgumentError } from "commander";
 import { init } from "./init.js";
+import { warnDeprecations } from "./deprecations.js";
+import { migrate } from "./migrate.js";
 import { paste } from "./paste.js";
 import { runDefaultWorkflow } from "./runDefaultWorkflow.js";
 import { scan } from "./scan.js";
-import { sync } from "./sync.js";
+import { defaultSnapshot, sync, syncProject, usesConfig } from "./sync.js";
 
 // package.json is the single version source; the release workflow bumps only that file.
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -60,10 +62,18 @@ program.command("scan")
     await scan();
   });
 
+program.command("migrate")
+  .description("Prepare figma-token.config.json and workflows for 2.0")
+  .option("--dry-run", "show what would change without writing files")
+  .action(async (options, command) => {
+    rejectParentOptions(command);
+    await migrate({ ...options, version });
+  });
+
 program.command("sync", { hidden: true })
   .option("--input <path>", "local Figma variables JSON")
   .option("--output <path>", "output file", "./tokens.json")
-  .option("--snapshot <path>", "snapshot file", ".figma-token/snapshot.json")
+  .option("--snapshot <path>", "snapshot file", defaultSnapshot)
   .option("--format <format>", "output format", parseSyncFormat, "tokens-json")
   .option("--export-name <name>", "export name in theme.ts", "theme")
   .option("--figma-token <token>", "Figma token")
@@ -71,12 +81,12 @@ program.command("sync", { hidden: true })
   .option("--dry-run", "show changes without writing files", false)
   .option("--check", "exit with 1 when the output differs from Figma", false)
   .option("--mode-selector <selector>", "CSS selector or @media query for each mode (default: [data-theme~=\"{mode}\"])")
-  .action(async (options) => {
-    const exitCode = await sync({
-      ...options,
-      figmaToken: options.figmaToken ?? process.env.FIGMA_TOKEN,
-      fileKey: options.fileKey ?? process.env.FIGMA_FILE_KEY
-    });
+  .action(async (options, command: Command) => {
+    const source = { figmaToken: options.figmaToken ?? process.env.FIGMA_TOKEN, fileKey: options.fileKey ?? process.env.FIGMA_FILE_KEY };
+    const ownOptions = ["input", "output", "snapshot", "format", "exportName", "modeSelector"].filter((name) => command.getOptionValueSource(name) === "cli");
+    const project = !ownOptions.length && await usesConfig();
+    if (!project) warnDeprecations(["In 2.0, sync reads figma-token.config.json and has no --input, --output, --snapshot, --format, --export-name, or --mode-selector."]);
+    const exitCode = project ? await syncProject({ ...source, dryRun: options.dryRun, check: options.check }) : await sync({ ...options, ...source });
     if (exitCode === 1) process.exitCode = exitCode;
   });
 
