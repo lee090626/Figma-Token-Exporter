@@ -2,7 +2,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkTokenFiles, defaultInputFile, defaultOutputDirectory, exportTokenFiles, tokenFileNames } from "./exportTokens.js";
+import { checkTokenFiles, defaultInputFile, defaultOutputDirectory, exportTokenFiles, parseFileNames, tokenFileNames } from "./exportTokens.js";
 
 const sampleTokens = [{ name: "spacing/base", path: ["spacing", "base"], type: "spacing", value: 8 }];
 const temporaryDirectories: string[] = [];
@@ -145,5 +145,23 @@ describe("Plugin token export", () => {
     await exportTokenFiles({ input, output });
 
     expect(await readFile(join(output, "tokens.json"), "utf8")).toContain('"spacing/base"');
+  });
+
+  it("generates and checks only the chosen files", async () => {
+    const { dir, input } = await createInput();
+    const output = join(dir, "out");
+    const only = parseFileNames("theme.ts, variables.css");
+    await exportTokenFiles({ input, output, only }, () => {});
+    expect((await readdir(output)).sort()).toEqual(["theme.ts", "variables.css"]);
+    await expect(checkTokenFiles({ input, output, only }, () => {})).resolves.toBe(0);
+    await expect(checkTokenFiles({ input, output }, () => {})).resolves.toBe(1);
+    expect(() => parseFileNames("theme.js")).toThrow("Unknown token file: theme.js");
+    expect(() => parseFileNames(" ,")).toThrow("Unknown token file");
+  });
+
+  it("asks for an update when the token type is unknown", async () => {
+    const { input } = await createInput();
+    await writeFile(input, JSON.stringify([{ ...sampleTokens[0], type: "shadow" }]));
+    await expect(exportTokenFiles({ input })).rejects.toThrow("npm install -D figma-token@latest");
   });
 });

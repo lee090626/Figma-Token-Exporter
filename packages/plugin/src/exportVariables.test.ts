@@ -14,7 +14,7 @@ it("creates files that can be downloaded directly", () => {
     [{ id: "v", name: "spacing/base", description: "", variableCollectionId: "c", resolvedType: "FLOAT", valuesByMode: { light: 8 } }]
   );
   expect(result.count).toBe(1);
-  expect(result.typeCounts).toEqual({ color: 0, spacing: 1, radius: 0, borderWidth: 0, size: 0, fontSize: 0, opacity: 0 });
+  expect(result.typeCounts).toEqual({ color: 0, spacing: 1, radius: 0, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 0, opacity: 0 });
   expect(result.files["tokens.json"]).toContain('"value": 8');
   expect(result.files["theme.ts"]).toContain('"base": "8px"');
   expect(Object.keys(result.files)).toEqual(["tokens.json", "theme.ts", "variables.css", "tokens.scss", "tailwind.css", "tokens.dtcg.json"]);
@@ -70,7 +70,7 @@ it("keeps existing Plugin exports and fallback classifications unchanged", () =>
     ]
   );
 
-  expect(result.typeCounts).toEqual({ color: 1, spacing: 1, radius: 1, borderWidth: 0, size: 0, fontSize: 1, opacity: 1 });
+  expect(result.typeCounts).toEqual({ color: 1, spacing: 1, radius: 1, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 1, opacity: 1 });
   expect(result.warnings).toEqual(["unclassified FLOAT variable skipped: Divider (collection: Border Colors)"]);
   expect(result.files["theme.ts"]).toContain('"fontSize": {\n    "body": "16px"');
   expect(result.files["theme.ts"]).not.toContain('"borderWidth"');

@@ -11,6 +11,7 @@ import {
   renderTailwindTheme,
   renderTheme,
   renderTokensJson,
+  unknownTokenType,
   upgradeLegacyTokens,
   generateVariableName,
   type DesignToken
@@ -837,5 +838,104 @@ describe("modes and aliases", () => {
     expect(renderCssVariables([token("color/기본"), token("color/배경")])).toContain("--color-기본: #000000;\n  --color-배경: #000000;");
     expect(renderTheme([token("color/기본")])).toContain('"기본"');
     expect(() => renderCssVariables([token("color/a-b"), token("color/a/b")])).toThrow("Duplicate variable name --color-a-b: color/a-b, color/a/b");
+  });
+
+  describe("typography", () => {
+    const text = (name: string, resolvedType: "FLOAT" | "STRING", value: unknown, scopes = ["ALL_SCOPES"]) =>
+      variable(name, "c", { Value: value }, { resolvedType, scopes });
+    const normalize = (variables: Record<string, unknown>, options = {}) =>
+      normalizeFigmaVariables({ variableCollections: { c: collection("Typography", "Value") }, variables }, options);
+
+    it("classifies by name, folders, scope, and last part", () => {
+      const result = normalize({
+        a: text("fontWeight/bold", "FLOAT", 700),
+        b: text("font/family/sans", "STRING", "Inter"),
+        c: text("font/size/body", "FLOAT", 16),
+        d: text("leading/body", "FLOAT", 24),
+        e: text("Wide", "FLOAT", 1, ["LETTER_SPACING"]),
+        f: text("heading/line-height", "FLOAT", 32),
+        g: text("Strong", "STRING", "Semi Bold", ["FONT_STYLE"])
+      });
+      expect(Object.fromEntries(result.map((token) => [generateVariableName(token), token.value]))).toEqual({
+        "font-weight-bold": 700, "font-family-sans": "Inter", "font-size-body": 16, "line-height-body": 24,
+        "letter-spacing-wide": 1, "line-height-heading": 32, "font-weight-strong": 600
+      });
+      expect(isDesignTokenArray(result)).toBe(true);
+    });
+
+    it("keeps names apart when shortening would make them equal", () => {
+      const names = (variables: Record<string, unknown>) => normalize(variables).map(generateVariableName).sort();
+      expect(names({ a: text("font/size/body", "FLOAT", 16), b: text("fontSize/body", "FLOAT", 18) })).toEqual(["font-size-body", "font-size-font-size-body"]);
+      expect(names({ a: text("font/size/body", "FLOAT", 16, ["FONT_SIZE"]), b: text("body", "FLOAT", 18, ["FONT_SIZE"]) })).toEqual(["font-size-body", "font-size-font-size-body"]);
+      expect(names({ a: text("fontFamily/sans", "STRING", "Inter"), b: text("sans", "STRING", "Inter", ["FONT_FAMILY"]) })).toEqual(["font-family-sans", "font-family-typography-sans"]);
+    });
+
+    it("lets a clear collection name win over words with other meanings", () => {
+      const nameIn = (collectionName: string, name: string) => normalizeFigmaVariables({
+        variableCollections: { c: collection(collectionName, "Value") }, variables: { a: text(name, "FLOAT", 2) }
+      }).map(({ type }) => type)[0];
+      expect(nameIn("Spacing", "leading/xs")).toBe("spacing");
+      expect(nameIn("Stroke", "weight/thin")).toBe("borderWidth");
+      expect(nameIn("Font Size & Line Height", "h1")).toBe("fontSize");
+      expect(nameIn("Font Size and Weight", "h1")).toBe("fontSize");
+      expect(nameIn("Line Height", "h1")).toBe("lineHeight");
+      expect(nameIn("Letter Spacing", "h1")).toBe("letterSpacing");
+    });
+
+    it("reports strings that are not fonts or weights", () => {
+      const skipped: string[] = [];
+      normalize({ a: text("label", "STRING", "Hi"), b: text("fontWeight/x", "STRING", "Bold Italic"), c: text("size/x", "STRING", "1") },
+        { onUnsupported: (name: string, reason: string) => skipped.push(`${reason}:${name}`) });
+      expect(skipped.sort()).toEqual(["unsupported-type:fontWeight/x", "unsupported-type:label", "unsupported-type:size/x"]);
+    });
+
+    it("renders units, font lists, and Tailwind names", () => {
+      const result = normalize({
+        a: text("fontFamily/sans", "STRING", "Pretendard Variable, -apple-system, sans-serif"),
+        b: text("fontWeight/bold", "FLOAT", 700),
+        c: text("lineHeight/body", "FLOAT", 24),
+        d: text("lineHeight/tight", "FLOAT", 1.25),
+        e: text("letterSpacing/tight", "FLOAT", -0.5)
+      });
+      const families = '"Pretendard Variable", -apple-system, sans-serif';
+      expect(renderCssVariables(result)).toBe(`:root {\n  --font-family-sans: ${families};\n  --font-weight-bold: 700;\n  --letter-spacing-tight: -0.5px;\n  --line-height-body: 24px;\n  --line-height-tight: 1.25;\n}\n`);
+      expect(renderTailwindTheme(result)).toBe(`@theme {\n  --font-sans: ${families};\n  --font-weight-bold: 700;\n  --tracking-tight: -0.5px;\n  --leading-body: 24px;\n  --leading-tight: 1.25;\n}\n`);
+      expect(renderTheme(result)).toContain('"bold": 700');
+      expect(JSON.parse(renderDtcgJson(result))).toEqual({
+        fontFamily: { sans: { $type: "fontFamily", $value: ["Pretendard Variable", "-apple-system", "sans-serif"] } },
+        fontWeight: { bold: { $type: "fontWeight", $value: 700 } },
+        lineHeight: { body: { $type: "dimension", $value: { value: 24, unit: "px" } }, tight: { $type: "number", $value: 1.25 } },
+        letterSpacing: { tight: { $type: "dimension", $value: { value: -0.5, unit: "px" } } }
+      });
+    });
+
+    it("escapes font names and keeps lists in one SCSS map entry", () => {
+      const token: DesignToken = { name: "fontFamily/x", path: ["fontFamily", "x"], type: "fontFamily", value: 'A";}#{b}\\', mode: "Light", modes: [{ name: "Dark", value: "Inter, serif" }] };
+      expect(renderCssVariables([token])).toContain('--font-family-x: "A\\";}\\#{b}\\\\";');
+      expect(renderScssVariables([token])).toContain('"font-family-x": (Inter, serif),');
+    });
+
+    it("does not link a line height ratio to a px token", () => {
+      const px: DesignToken = { name: "size/x", path: ["size", "x"], type: "size", value: 1.5 };
+      const ratio: DesignToken = { name: "lineHeight/x", path: ["lineHeight", "x"], type: "lineHeight", value: 1.5, alias: "size/x" };
+      expect(renderCssVariables([px, ratio])).toContain("--line-height-x: 1.5;");
+    });
+  });
+
+  it("converts percent opacity in every mode, and keeps files that already use fractions", () => {
+    const run = (light: number, dark: number) => normalizeFigmaVariables({
+      variableCollections: { c: collection("Theme", "Light", "Dark") },
+      variables: {
+        a: variable("opacity/a", "c", { Light: light, Dark: dark }, { resolvedType: "FLOAT" }),
+        b: variable("opacity/b", "c", { Light: 1, Dark: 0 }, { resolvedType: "FLOAT" })
+      }
+    }).map(({ value, modes }) => [value, modes?.[0].value]);
+    expect(run(7, 55)).toEqual([[0.07, 0.55], [0.01, 0]]);
+    expect(run(0.5, 0.7)).toEqual([[0.5, 0.7], [1, 0]]);
+  });
+
+  it("names the token type a newer Plugin wrote", () => {
+    expect(unknownTokenType([tokens[0], { ...tokens[1], type: "shadow" }])).toBe("shadow");
+    expect(unknownTokenType(tokens)).toBeUndefined();
   });
 });

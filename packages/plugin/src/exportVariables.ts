@@ -7,6 +7,7 @@ import {
   renderTailwindTheme,
   renderTheme,
   renderTokensJson,
+  tokenTypes,
   type DesignToken,
   type TokenType
 } from "@lee090626/core";
@@ -53,8 +54,6 @@ export function missingAliasIds(variables: PluginVariable[]): string[] {
 
 export type SkipReason = "unclassified-float" | "unsupported-type" | "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
 export interface SkippedVariable { name: string; reason: SkipReason; collection?: string }
-
-const tokenTypes: TokenType[] = ["color", "spacing", "radius", "borderWidth", "size", "fontSize", "opacity"];
 
 export function exportVariables(collections: PluginCollection[], variables: PluginVariable[], onWarning = console.warn, onSkip?: (skipped: SkippedVariable) => void): DesignToken[] {
   return normalizeFigmaVariables({

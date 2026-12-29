@@ -1,4 +1,6 @@
-export type TokenType = "color" | "spacing" | "radius" | "borderWidth" | "size" | "fontSize" | "opacity";
+/** Every token type, in display order. */
+export const tokenTypes = ["color", "spacing", "radius", "borderWidth", "size", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "opacity"] as const;
+export type TokenType = (typeof tokenTypes)[number];
 
 export interface ColorValue {
   r: number;
@@ -7,9 +9,12 @@ export interface ColorValue {
   a: number;
 }
 
+/** Strings are used by fontFamily only. */
+export type TokenValue = number | string | ColorValue;
+
 export interface TokenModeValue {
   name: string;
-  value: number | ColorValue;
+  value: TokenValue;
   /** See DesignToken.alias. */
   alias?: string;
 }
@@ -19,7 +24,7 @@ export interface DesignToken {
   path: string[];
   type: TokenType;
   /** Resolved value in the default mode, even when alias is set. */
-  value: number | ColorValue;
+  value: TokenValue;
   /** Path (joined with "/") of the token this one points to in the default mode. The target may be missing from the export. */
   alias?: string;
   collection?: string;
@@ -46,8 +51,7 @@ export interface NormalizeOptions {
 }
 
 type RecordValue = Record<string, unknown>;
-const supportedTypes: TokenType[] = ["color", "spacing", "radius", "borderWidth", "size", "fontSize", "opacity"];
-const dimensionTypes: TokenType[] = ["spacing", "radius", "borderWidth", "size", "fontSize"];
+const dimensionTypes: TokenType[] = ["spacing", "radius", "borderWidth", "size", "fontSize", "lineHeight", "letterSpacing"];
 
 const isRecord = (value: unknown): value is RecordValue =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,8 +62,13 @@ const isColorValue = (value: unknown): value is ColorValue =>
   isRecord(value) &&
   ["r", "g", "b", "a"].every((key) => isFiniteNumber(value[key]));
 
-const isTokenValue = (type: unknown, value: unknown): boolean =>
-  type === "color" ? isColorValue(value) : isFiniteNumber(value);
+const hasFamily = (value: string) => /[^\s,"']/.test(value);
+
+const isTokenValue = (type: unknown, value: unknown): boolean => {
+  if (type === "color") return isColorValue(value);
+  if (type === "fontFamily") return typeof value === "string" && hasFamily(value);
+  return isFiniteNumber(value);
+};
 
 const isOptionalString = (value: unknown) => value === undefined || typeof value === "string";
 
@@ -88,29 +97,39 @@ const words = memoize((value): readonly string[] => value
   .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
   .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
 
+/** The first token type this version does not know, which means a newer Plugin wrote the file. */
+export function unknownTokenType(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const token = value.find((item) => isRecord(item) && Array.isArray(item.path) && typeof item.type === "string" && !tokenTypes.includes(item.type as TokenType));
+  return token?.type;
+}
+
 export function isDesignTokenArray(value: unknown): value is DesignToken[] {
   return Array.isArray(value) && value.every((token) =>
     isRecord(token) &&
     typeof token.name === "string" &&
     Array.isArray(token.path) && token.path.length > 0 && token.path.every((part) => typeof part === "string") &&
-    supportedTypes.includes(token.type as TokenType) &&
+    tokenTypes.includes(token.type as TokenType) &&
     isTokenValue(token.type, token.value) &&
     isOptionalString(token.alias) && isOptionalString(token.mode) &&
     (token.modes === undefined || isModeValueArray(token.type, token.modes))
   );
 }
 
+/** Lowercase without separators, so "Font Size", "font-size", and "fontSize" match. */
+const nameKey = (value = "") => value.toLowerCase().replace(/[-_\s]/g, "");
+const typeByName = new Map(tokenTypes.map((type) => [nameKey(type), type]));
+
+// Font weights can also be strings: Figma binds style names such as "Semi Bold" to text.
+const canHoldType = (type: TokenType | undefined, resolvedType: unknown): TokenType | undefined => {
+  if (type === "color") return undefined;
+  if (resolvedType === "FLOAT") return type === "fontFamily" ? undefined : type;
+  return resolvedType === "STRING" && (type === "fontFamily" || type === "fontWeight") ? type : undefined;
+};
+
 const tokenTypeFromName = (name: string, resolvedType: unknown): TokenType | undefined => {
-  const first = name.split("/").filter(Boolean)[0]?.toLowerCase().replace(/[-_\s]/g, "");
   if (resolvedType === "COLOR") return "color";
-  if (resolvedType !== "FLOAT") return undefined;
-  if (first === "spacing") return "spacing";
-  if (first === "radius") return "radius";
-  if (first === "borderwidth") return "borderWidth";
-  if (first === "size") return "size";
-  if (first === "fontsize") return "fontSize";
-  if (first === "opacity") return "opacity";
-  return undefined;
+  return canHoldType(typeByName.get(nameKey(name.split("/").filter(Boolean)[0])), resolvedType);
 };
 
 const typeByScope: Record<string, TokenType> = {
@@ -119,7 +138,12 @@ const typeByScope: Record<string, TokenType> = {
   WIDTH_HEIGHT: "size",
   STROKE_FLOAT: "borderWidth",
   OPACITY: "opacity",
-  FONT_SIZE: "fontSize"
+  FONT_SIZE: "fontSize",
+  FONT_FAMILY: "fontFamily",
+  FONT_WEIGHT: "fontWeight",
+  FONT_STYLE: "fontWeight",
+  LINE_HEIGHT: "lineHeight",
+  LETTER_SPACING: "letterSpacing"
 };
 
 // Scopes say where Figma lets the variable be used, so they decide only when every scope means the same type.
@@ -138,15 +162,57 @@ const typeByCommonName: Record<string, TokenType> = {
   cornerradius: "radius",
   strokewidth: "borderWidth"
 };
+// These words have other meanings ("leading" is also a side, "weight" also a stroke), so a clear collection name wins over them.
+const typeByLooseName: Record<string, TokenType> = {
+  typeface: "fontFamily",
+  weight: "fontWeight",
+  leading: "lineHeight",
+  tracking: "letterSpacing"
+};
+const tokenTypeFromLooseName = (path: string[]): TokenType | undefined => {
+  const first = nameKey(path[0]);
+  return Object.hasOwn(typeByLooseName, first) ? typeByLooseName[first] : undefined;
+};
+const typographyTypes: TokenType[] = ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing"];
+
+/** Matches a type written over two folders, such as "font/size/body". */
+const typeFromFolders = (path: string[]): TokenType | undefined => {
+  const type = path.length > 2 ? typeByName.get(nameKey(path[0] + path[1])) : undefined;
+  return type && typographyTypes.includes(type) ? type : undefined;
+};
+
+/** Text styles are often grouped by style: "body/lineHeight". */
+const typeFromLastPart = (path: string[]): TokenType | undefined => {
+  const type = path.length > 1 ? typeByName.get(nameKey(path[path.length - 1])) : undefined;
+  return type && typographyTypes.includes(type) ? type : undefined;
+};
+
+/** Drops the part of a typography name that only repeats its type: "font/size/body", "leading/body", and "body/lineHeight" become "body". */
+const withoutTypeWords = (path: string[], type: TokenType): string[] => {
+  if (typeFromFolders(path) === type) return path.slice(2);
+  if (path.length > 1 && tokenTypeFromLooseName(path) === type) return path.slice(1);
+  return typeFromLastPart(path) === type ? path.slice(0, -1) : path;
+};
 
 const tokenTypeFromCommonName = (name: string): TokenType | undefined => {
-  const first = name.split("/").filter(Boolean)[0]?.toLowerCase().replace(/[-_\s]/g, "") ?? "";
-  return Object.hasOwn(typeByCommonName, first) ? typeByCommonName[first] : undefined;
+  const path = name.split("/").filter(Boolean);
+  const first = nameKey(path[0]);
+  if (Object.hasOwn(typeByCommonName, first)) return typeByCommonName[first];
+  return typeFromFolders(path) ?? typeFromLastPart(path);
 };
 
 const tokenTypeFromCollection = (collection: RecordValue | undefined, resolvedType: unknown): TokenType | undefined => {
   if (resolvedType !== "FLOAT" || typeof collection?.name !== "string") return undefined;
   const name = words(collection.name.toLowerCase());
+  // Names that list several properties, such as "Font Size & Line Height", do not say which one a number is.
+  const typography: Array<TokenType | false> = [
+    (name.includes("fontweight") || (name.includes("font") && name.includes("weight"))) && "fontWeight",
+    (name.includes("lineheight") || (name.includes("line") && name.includes("height"))) && "lineHeight",
+    (name.includes("letterspacing") || (name.includes("letter") && name.includes("spacing"))) && "letterSpacing",
+    (name.includes("fontsize") || name.includes("size")) && "fontSize"
+  ];
+  const [only, ...others] = typography.filter((type) => type !== false);
+  if (only && only !== "fontSize" && !others.length) return only;
   if (name.includes("spacing") || name.includes("gap")) return "spacing";
   if (name.includes("radius") || name.includes("corner") || name.includes("shape")) return "radius";
   if (name.includes("borderwidth") || (name.includes("border") && name.includes("width")) || name.includes("stroke")) return "borderWidth";
@@ -259,19 +325,46 @@ function resolveValue(variables: RecordValue, collections: RecordValue, variable
   return resolveValue(variables, collections, target, targetModeId ?? modeId, onWarning, sameModeName, seen);
 }
 
+interface ClassifiedVariable {
+  type: TokenType;
+  path: string[];
+  /** Longer path to use when another variable in the collection has the same name. Set when the type was added to the path. */
+  longPath?: string[];
+  /** True when type words were dropped from the path. */
+  shortened?: boolean;
+}
+
 /** Type and export path of a variable, or undefined when it cannot become a token. */
-function classifyVariable(variable: RecordValue, collection: RecordValue | undefined): { type: TokenType; path: string[] } | undefined {
+function classifyVariable(variable: RecordValue, collection: RecordValue | undefined): ClassifiedVariable | undefined {
   if (typeof variable.name !== "string") return undefined;
   const path = variable.name.split("/").filter(Boolean);
   if (!path.length) return undefined;
   const typeFromName = tokenTypeFromName(variable.name, variable.resolvedType);
   if (typeFromName) return { type: typeFromName, path };
-  if (variable.resolvedType !== "FLOAT") return undefined;
-  const type = tokenTypeFromScopes(variable.scopes) ?? tokenTypeFromCommonName(variable.name) ?? tokenTypeFromCollection(collection, "FLOAT");
-  return type && { type, path: [type, ...path] };
+  const { name, resolvedType, scopes } = variable;
+  const type = canHoldType(tokenTypeFromScopes(scopes), resolvedType)
+    ?? canHoldType(tokenTypeFromCommonName(name), resolvedType)
+    ?? tokenTypeFromCollection(collection, resolvedType)
+    ?? canHoldType(tokenTypeFromLooseName(path), resolvedType);
+  if (!type) return undefined;
+  const short = withoutTypeWords(path, type);
+  const label = collectionName(collection)?.replaceAll("/", " ") ?? "";
+  const shortened = short !== path;
+  return { type, path: [type, ...short], shortened, longPath: shortened ? [type, ...path] : [type, label, ...path] };
 }
 
-type Classified = Map<unknown, { type: TokenType; path: string[] }>;
+type Classified = Map<unknown, ClassifiedVariable>;
+
+/** Keeps variables of one collection apart when adding or shortening the type gave them the same name. */
+function useLongPaths(classified: Classified, shortenedOnly: boolean): void {
+  const counts = new Map<string, number>();
+  const keyOf = (variable: unknown, token: ClassifiedVariable) => `${(variable as RecordValue).variableCollectionId}\0${generateVariableName(token)}`;
+  const keys = new Map([...classified].map(([variable, token]) => [variable, keyOf(variable, token)]));
+  for (const key of keys.values()) counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const [variable, { type, longPath, shortened }] of classified) {
+    if (longPath && (shortened || !shortenedOnly) && (counts.get(keys.get(variable) ?? "") ?? 0) > 1) classified.set(variable, { type, path: longPath });
+  }
+}
 
 /** Classifies every exported variable. Names used by several collections get their collection's name, so both can be exported. */
 function classifyVariables(variables: RecordValue, collections: RecordValue): Classified {
@@ -282,8 +375,13 @@ function classifyVariables(variables: RecordValue, collections: RecordValue): Cl
     const token = classifyVariable(variable, collectionFor(variable, collections));
     if (!token) continue;
     result.set(variable, token);
+  }
+  // Undo shortened names first, so a variable that was not shortened keeps its name.
+  useLongPaths(result, true);
+  useLongPaths(result, false);
+  for (const [variable, token] of result) {
     const name = generateVariableName(token);
-    byName.set(name, (byName.get(name) ?? new Set()).add(variable.variableCollectionId));
+    byName.set(name, (byName.get(name) ?? new Set()).add((variable as RecordValue).variableCollectionId));
   }
   for (const [variable, token] of result) {
     if ((byName.get(generateVariableName(token))?.size ?? 0) < 2) continue;
@@ -311,7 +409,17 @@ function dropFloatNoise(value: number): number {
   return Number(value.toPrecision(9));
 }
 
-function normalizeValue(value: unknown, type: TokenType): number | ColorValue | undefined {
+const fontWeightByName: Record<string, number> = {
+  thin: 100, hairline: 100, extralight: 200, ultralight: 200, light: 300, regular: 400, normal: 400, book: 400,
+  medium: 500, semibold: 600, demibold: 600, bold: 700, extrabold: 800, ultrabold: 800, black: 900, heavy: 900
+};
+
+function normalizeValue(value: unknown, type: TokenType): TokenValue | undefined {
+  if (type === "fontFamily") return typeof value === "string" && hasFamily(value) ? value.trim() : undefined;
+  if (type === "fontWeight" && typeof value === "string") {
+    const name = nameKey(value);
+    return Object.hasOwn(fontWeightByName, name) ? fontWeightByName[name] : undefined;
+  }
   if (type === "color" && isRecord(value) && ["r", "g", "b"].every((key) => isFiniteNumber(value[key])) && (value.a === undefined || isFiniteNumber(value.a))) {
     return {
       r: clamp(0, to255(value.r as number), 255),
@@ -349,6 +457,8 @@ function normalizeVariable(variable: RecordValue, variables: RecordValue, collec
   if (value === undefined) {
     if (isRecord(selectedValue) && selectedValue.type === "VARIABLE_ALIAS" && rawValue !== undefined) {
       warnAlias(variable.name, "alias-type-mismatch");
+    } else if (typeof rawValue === "string") {
+      options.onUnsupported?.(variable.name, "unsupported-type", collectionLabel);
     }
     return undefined;
   }
@@ -399,7 +509,20 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
     const token = normalizeVariable(variable, variables, collections, classified, options);
     if (token) result.push(token);
   }
-  return sortTokens(result);
+  return sortTokens(opacityToFraction(result));
+}
+
+/**
+ * Figma applies an opacity variable of 50 as 50%, while code needs 0.5.
+ * Files that keep every opacity at 1 or below wrote them for code already, so those stay as they are.
+ */
+function opacityToFraction(tokens: DesignToken[]): DesignToken[] {
+  const isPercent = tokens.some(({ type, value, modes = [] }) => type === "opacity" && [value, ...modes.map((mode) => mode.value)].some((item) => (item as number) > 1));
+  if (!isPercent) return tokens;
+  const toFraction = <T extends { value: TokenValue }>(item: T): T => ({ ...item, value: Number(((item.value as number) / 100).toPrecision(12)) });
+  return tokens.map((token) => token.type === "opacity"
+    ? { ...toFraction(token), ...(token.modes ? { modes: token.modes.map(toFraction) } : {}) }
+    : token);
 }
 
 const identity = (token: DesignToken) => `${token.path.join("/")}\0${token.collection ?? ""}\0${token.mode ?? ""}`;
@@ -442,25 +565,39 @@ const kebabKey = memoize((value) => words(value).map((word) => word.toLowerCase(
 const themeKey = memoize((value) => camelKey(value, "token"));
 const startsWithType = ({ type, path }: Pick<DesignToken, "type" | "path">) => path[0]?.toLowerCase().replace(/[-_\s]/g, "") === type.toLowerCase();
 export const generateVariableName = (token: Pick<DesignToken, "type" | "path">) => {
-  const prefix = token.type === "fontSize" ? "font-size" : token.type === "borderWidth" ? "border-width" : token.type;
+  const prefix = kebabKey(token.type);
   const rest = token.path.slice(startsWithType(token) ? 1 : 0).map(kebabKey).filter(Boolean).join("-");
   return `${prefix}${rest ? `-${rest}` : ""}`;
 };
 const hex = (value: number) => clamp(0, Math.round(value), 255).toString(16).padStart(2, "0");
 const colorHex = (value: ColorValue) => `#${hex(value.r)}${hex(value.g)}${hex(value.b)}${value.a < 1 ? hex(value.a * 255) : ""}`;
-type TokenValue = Pick<TokenModeValue, "value" | "alias">;
+type ModeValue = Pick<TokenModeValue, "value" | "alias">;
 
-const formatValue = (token: DesignToken, value = token.value) => {
+// Figma reads a line height of 1.5 as 1.5px, which no text uses, so small values are meant as multiples of the font size.
+const isLineHeightRatio = (type: TokenType, value: TokenValue) => type === "lineHeight" && Math.abs(value as number) < 4;
+
+const fontFamilies = (value: string) => value.split(",").map((name) => name.trim().replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
+// "#{" would start an interpolation in SCSS strings; CSS reads "\#" as "#".
+const quoteFamily = (name: string) => /^-?[A-Za-z][\w-]*$/.test(name)
+  ? name
+  : `"${name.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replaceAll("#{", "\\#{")}"`;
+
+const formatValue = (token: DesignToken, value = token.value): string => {
   if (token.type === "color") return colorHex(value as ColorValue);
+  if (token.type === "fontFamily") return fontFamilies(value as string).map(quoteFamily).join(", ");
+  if (isLineHeightRatio(token.type, value)) return String(value);
   if (dimensionTypes.includes(token.type)) return `${value}px`;
   return String(value);
 };
-const formatThemeValue = (token: DesignToken, value = token.value) => token.type === "opacity" ? value : formatValue(token, value);
+const formatThemeValue = (token: DesignToken, value = token.value) => token.type === "opacity" || token.type === "fontWeight" || isLineHeightRatio(token.type, value) ? value : formatValue(token, value);
 
 /** Mode name as used in selectors and keys: "High Contrast" → "high-contrast". Names without letters or digits stay as they are. */
 const modeKey = memoize((name) => kebabKey(name.replace(/</g, " lt ").replace(/>/g, " gt ").replace(/\+/g, " plus ")) || name.replace(/[\s"'\\{}<>]/g, "") || "mode");
 
-const unitOf = (type: TokenType) => dimensionTypes.includes(type) ? "dimension" : type;
+const unitOf = ({ type, value }: DesignToken) => {
+  if (isLineHeightRatio(type, value)) return "ratio";
+  return dimensionTypes.includes(type) ? "dimension" : type;
+};
 
 /** Finds the exported token an alias points to. Undefined when it is missing, ambiguous, or has another unit; use the resolved value then. */
 function aliasFinder(tokens: DesignToken[]) {
@@ -471,7 +608,7 @@ function aliasFinder(tokens: DesignToken[]) {
   }
   return (token: DesignToken, alias: string | undefined): DesignToken | undefined => {
     const target = alias === undefined ? undefined : byPath.get(alias);
-    return target && target !== token && unitOf(target.type) === unitOf(token.type) ? target : undefined;
+    return target && target !== token && unitOf(target) === unitOf(token) ? target : undefined;
   };
 }
 
@@ -479,14 +616,14 @@ function aliasFinder(tokens: DesignToken[]) {
  * Mode key → each token's value in that mode, default modes included.
  * A token that leads to a switched token through aliases switches with it, so it is listed too.
  */
-function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, TokenValue>> {
-  const switched = new Map<string, Map<DesignToken, TokenValue>>();
+function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, ModeValue>> {
+  const switched = new Map<string, Map<DesignToken, ModeValue>>();
   for (const token of tokens) {
     if (!token.modes?.length) continue;
     const values = [...(token.mode === undefined ? [] : [{ name: token.mode, value: token.value, alias: token.alias }]), ...token.modes];
     for (const { name, value, alias } of values) {
       const key = modeKey(name);
-      const group = switched.get(key) ?? new Map<DesignToken, TokenValue>();
+      const group = switched.get(key) ?? new Map<DesignToken, ModeValue>();
       if (group.has(token)) throw new Error(`Duplicate mode name: ${name} (${token.name})`);
       group.set(token, { value, alias });
       switched.set(key, group);
@@ -495,7 +632,7 @@ function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, TokenV
   if (!switched.size) return switched;
 
   const findAlias = aliasFinder(tokens);
-  const valueInMode = (token: DesignToken, group: Map<DesignToken, TokenValue>): TokenValue | undefined => {
+  const valueInMode = (token: DesignToken, group: Map<DesignToken, ModeValue>): ModeValue | undefined => {
     const seen = new Set<DesignToken>();
     let current: DesignToken | undefined = token;
     while (current && !seen.has(current)) {
@@ -508,7 +645,7 @@ function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, TokenV
     }
     return undefined;
   };
-  return new Map([...switched].map(([key, group]) => [key, new Map(tokens.flatMap((token): Array<[DesignToken, TokenValue]> => {
+  return new Map([...switched].map(([key, group]) => [key, new Map(tokens.flatMap((token): Array<[DesignToken, ModeValue]> => {
     const value = valueInMode(token, group);
     return value ? [[token, value]] : [];
   }))]));
@@ -540,7 +677,7 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
   if (!modeSelector.includes("{mode}")) throw new Error(`Mode selector must contain {mode}: ${modeSelector}`);
   assertUniqueNames(tokens, nameFor);
   const findAlias = aliasFinder(tokens);
-  const line = (token: DesignToken, { value, alias }: TokenValue) => {
+  const line = (token: DesignToken, { value, alias }: ModeValue) => {
     const target = findAlias(token, alias);
     return `  ${nameFor(token)}: ${target ? `var(${nameFor(target)})` : formatValue(token, value)};`;
   };
@@ -556,8 +693,12 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
 }
 
 const cssName = (token: DesignToken) => `--${generateVariableName(token)}`;
-// Tailwind v4 builds text-* utilities from --text-*, not --font-size-*.
-const tailwindName = (token: DesignToken) => cssName(token).replace(/^--font-size/, "--text");
+// Tailwind v4 builds utilities from its own names: text-* from --text-*, leading-* from --leading-*.
+const tailwindPrefixes: Partial<Record<TokenType, string>> = { fontSize: "--text", fontFamily: "--font", lineHeight: "--leading", letterSpacing: "--tracking" };
+const tailwindName = (token: DesignToken) => {
+  const prefix = tailwindPrefixes[token.type];
+  return prefix ? cssName(token).replace(`--${kebabKey(token.type)}`, prefix) : cssName(token);
+};
 
 export const renderCssVariables = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, ":root", cssName, options);
 export const renderTailwindTheme = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, "@theme", tailwindName, options);
@@ -566,26 +707,33 @@ export function renderScssVariables(tokens: DesignToken[]): string {
   assertUniqueNames(tokens, generateVariableName);
   const lines = tokens.map((token) => `$${generateVariableName(token)}: ${formatValue(token)};`);
   const groups = groupByMode(tokens);
+  // A comma would end the map entry, so font lists need parentheses.
+  const mapValue = (value: string) => value.includes(",") ? `(${value})` : value;
   if (groups.size) {
     lines.push("", "$token-modes: (");
     for (const [key, group] of groups) {
-      lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${formatValue(token, value)},`), "  ),");
+      lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${mapValue(formatValue(token, value))},`), "  ),");
     }
     lines.push(");");
   }
   return `${lines.join("\n")}\n`;
 }
 
-type DtcgValue = string | number | { value: number; unit: "px" };
+type DtcgValue = string | string[] | number | { value: number; unit: "px" };
 
 function createRecord(): RecordValue {
   return Object.create(null) as RecordValue;
 }
 
-const dtcgTypes = { color: "color", dimension: "dimension", opacity: "number" } as const;
+const dtcgTypes: Record<string, string> = { color: "color", dimension: "dimension", opacity: "number", ratio: "number", fontFamily: "fontFamily", fontWeight: "fontWeight" };
 
 function dtcgValue(token: DesignToken, value: DesignToken["value"]): DtcgValue {
   if (token.type === "color") return colorHex(value as ColorValue);
+  if (token.type === "fontFamily") {
+    const families = fontFamilies(value as string);
+    return families.length === 1 ? families[0] : families;
+  }
+  if (isLineHeightRatio(token.type, value)) return value as number;
   if (dimensionTypes.includes(token.type)) return { value: value as number, unit: "px" };
   return value as number;
 }
@@ -594,11 +742,11 @@ function dtcgValue(token: DesignToken, value: DesignToken["value"]): DtcgValue {
 const isDtcgReferable = (path: string[]) => path.every((part) => !/^\$|[.{}]/.test(part));
 
 function dtcgToken(token: DesignToken, findAlias: ReturnType<typeof aliasFinder>): RecordValue {
-  const render = ({ value, alias }: TokenValue): DtcgValue => {
+  const render = ({ value, alias }: ModeValue): DtcgValue => {
     const target = findAlias(token, alias);
     return target && isDtcgReferable(target.path) ? `{${target.path.join(".")}}` : dtcgValue(token, value);
   };
-  const result: RecordValue = { $type: dtcgTypes[unitOf(token.type) as keyof typeof dtcgTypes], $value: render(token) };
+  const result: RecordValue = { $type: dtcgTypes[unitOf(token)], $value: render(token) };
   if (token.modes?.length) {
     const modes = createRecord();
     for (const mode of token.modes) modes[mode.name] = render(mode);
@@ -639,7 +787,7 @@ export function renderDtcgJson(tokens: DesignToken[]): string {
 
 export function renderTheme(tokens: DesignToken[], exportName = "theme"): string {
   if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Invalid TypeScript export name: ${exportName}`);
-  const nest = (entries: Iterable<[DesignToken, TokenValue]>) => {
+  const nest = (entries: Iterable<[DesignToken, ModeValue]>) => {
     const root = createRecord();
     for (const [token, { value }] of entries) {
       assignNestedValue(root, token.path.map(themeKey), formatThemeValue(token, value), "Duplicate theme path");
