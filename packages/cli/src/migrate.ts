@@ -1,9 +1,11 @@
-import { access, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
+import { renderTokensJson } from "@lee090626/core";
 import { configFileName, readConfig, type Config } from "./config.js";
-import { tokenFileNames, type TokenFileName } from "./exportTokens.js";
+import { parsePluginTokens, tokenFileNames, type TokenFileName } from "./exportTokens.js";
 import { defaultSnapshot } from "./sync.js";
 
+const defaultOut = "figma-token-output";
 const exists = (path: string) => access(path).then(() => true, () => false);
 
 const fileByFormat: Record<string, TokenFileName> = {
@@ -17,10 +19,14 @@ const fileByFormat: Record<string, TokenFileName> = {
 
 const argument = String.raw`(?:"?\$\{\{[^}\n]*\}\}"?|'[^'\n]*'|[\w./:@=,-]+)`;
 const syncCommand = new RegExp(String.raw`(figma-token(?:@[\w.^~-]+)?[ \t]+sync)((?:[ \t]+${argument})*)(?=[ \t]*(?:$|["&|;\n\r]))`, "gm");
-const anySync = /figma-token(?:@[\w.^~-]+)?[ \t]+sync\b[^\n&;|]*/g;
+const anySync = /figma-token(?:@[\w.^~-]+)?[ \t]+sync\b[^\n&;|"]*/g;
+/** Commands in another folder, or with options on the next lines, cannot be moved from here. */
+const elsewhere = /working-directory:|\bcd[ \t]|--(?:prefix|dir|cwd)\b|figma-token[^\n]*[ \t]sync\b[^\n]*\n[ \t]*--\w/;
+/** The CLI without a subcommand, which writes files by the config or its defaults. */
+const plainCommand = /figma-token(?:@[\w.^~-]+)?(?=[ \t]*(?:$|["&|;\n\r])|[ \t]+(?:--|paste\b))/gm;
 
 interface ParsedSync {
-  config: Pick<Config, "input" | "out" | "files" | "modeSelector">;
+  config: { input?: string; out: string; files: [TokenFileName]; modeSelector?: string };
   /** Options that sync keeps. */
   rest: string[];
 }
@@ -50,26 +56,40 @@ function parseSync(text: string): ParsedSync | undefined {
   };
 }
 
-/** One config for every sync command, or undefined when they disagree. */
-function mergeConfigs(current: Config, parsed: ParsedSync["config"][]): Config | undefined {
+/** One config that gives the same files as the sync commands, or undefined when there is none. */
+function mergeConfigs(current: Config, hasConfig: boolean, parsed: ParsedSync["config"][]): Config | undefined {
+  const same = (values: Array<string | undefined>) => new Set(values).size <= 1;
+  const writesTokens = parsed.filter((item) => item.input !== undefined);
   // tokens.json is the input that sync always writes, so it needs no entry next to other files.
-  const files = [...new Set([...(current.files ?? []), ...parsed.flatMap((item) => item.files ?? [])])];
-  const others = files.filter((name) => name !== "tokens.json");
-  const outputs = parsed.filter((item) => others.length === 0 || item.files?.[0] !== "tokens.json");
-  const pick = <K extends "input" | "out" | "modeSelector">(key: K, items: ParsedSync["config"][]) => {
-    const values = new Set([current[key], ...items.map((item) => item[key])].filter((value) => value !== undefined).map((value) => key === "modeSelector" ? value : posix.normalize(value as string)));
-    return values.size > 1 ? null : [...values][0];
-  };
-  const [input, out, modeSelector] = [pick("input", parsed), pick("out", outputs), pick("modeSelector", outputs)];
-  if (input === null || out === null || modeSelector === null) return undefined;
-  const chosen = others.length ? others : files;
+  const outputs = parsed.filter((item) => item.input === undefined);
+  if (hasConfig) {
+    // The config already decides what other commands write, so the sync commands have to agree with it.
+    const input = posix.normalize(current.input ?? "tokens.json");
+    const out = posix.normalize(current.out ?? defaultOut);
+    const agrees = writesTokens.every((item) => item.input === input)
+      && outputs.every((item) => item.out === out && item.modeSelector === current.modeSelector && (!current.files || current.files.includes(item.files[0])))
+      // sync did not read these before.
+      && (outputs.length === 0 || ((current.unit ?? "px") === "px" && !current.exclude?.length && current.dtcg !== "2025.10"));
+    return agrees ? current : undefined;
+  }
+  const decisive = outputs.length ? outputs : writesTokens;
+  if (!same(writesTokens.map((item) => item.input)) || !same(decisive.map((item) => item.out)) || !same(decisive.map((item) => item.modeSelector))) return undefined;
+  const [{ out, modeSelector }] = decisive;
   return {
-    ...current,
-    ...(input === undefined ? {} : { input }),
-    ...(out === undefined ? {} : { out }),
-    files: tokenFileNames.filter((name) => chosen.includes(name)),
+    ...(writesTokens.length ? { input: writesTokens[0].input } : {}),
+    out,
+    files: tokenFileNames.filter((name) => decisive.some((item) => item.files[0] === name)),
     ...(modeSelector === undefined ? {} : { modeSelector })
   };
+}
+
+/** True when package.json asks for a figma-token that does not know a config in sync yet. */
+function hasOldDependency(text: string): boolean {
+  const { dependencies, devDependencies } = JSON.parse(text) as Record<string, Record<string, string> | undefined>;
+  const numbers = /^[~^]?(\d+)(?:\.(\d+))?/.exec(devDependencies?.["figma-token"] ?? dependencies?.["figma-token"] ?? "");
+  if (!numbers) return false;
+  const [major, minor] = [Number(numbers[1]), Number(numbers[2] ?? 0)];
+  return major < 1 || (major === 1 && minor < 5);
 }
 
 /** Workflows and package.json, the places where a project runs the CLI. */
@@ -95,22 +115,39 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   const changes: string[] = [];
   const byHand: string[] = [];
 
-  const commands = commandFiles.flatMap(({ text }) => [...text.matchAll(syncCommand)].map((match) => match[2]));
+  const syncFiles = commandFiles.filter(({ text }) => text.match(anySync));
+  const commands = syncFiles.flatMap(({ text }) => [...text.matchAll(syncCommand)].map((match) => match[2]));
   const parsed = commands.map(parseSync);
-  const total = commandFiles.reduce((count, { text }) => count + (text.match(anySync)?.length ?? 0), 0);
+  const total = syncFiles.reduce((count, { text }) => count + (text.match(anySync)?.length ?? 0), 0);
+  const hasSnapshot = await exists(join(cwd, defaultSnapshot));
   // Without its own options, sync already reads the config when there is one.
-  const readsConfig = hasConfig && !await exists(join(cwd, defaultSnapshot));
+  const readsConfig = hasConfig && !hasSnapshot;
   const configs = parsed.flatMap((item, index) => item && !(readsConfig && !/--(?!check|dry-run|figma-token|file-key)/.test(commands[index])) ? [item.config] : []);
-  const isClear = parsed.length === total && parsed.every((item) => item !== undefined);
-  const merged = isClear && configs.length ? mergeConfigs(current, configs) : undefined;
-  if (total && (!isClear || (configs.length && !merged))) {
-    byHand.push(`These commands have options that do not fit one config file. Set "input", "out", and "files" in ${configFileName} and run "figma-token sync" alone:`);
-    for (const { path, text } of commandFiles) for (const match of text.matchAll(anySync)) byHand.push(`  ${path}: ${match[0].trim()}`);
+  const packageText = commandFiles.find(({ path }) => path === "package.json")?.text;
+  let merged: Config | undefined;
+  if (configs.length || parsed.length !== total || parsed.includes(undefined)) {
+    const plain = commandFiles.some(({ text }) => text.replace(anySync, "").replace(/"figma-token"\s*:/g, "").match(plainCommand));
+    const ownTokens = await exists(join(cwd, "tokens.json")) && !configs.some((item) => item.input !== undefined);
+    if (packageText && syncFiles.length && hasOldDependency(packageText)) {
+      byHand.push("package.json has an older figma-token. Run npm install -D figma-token@latest, then migrate again.");
+    } else if (
+      parsed.length === total && !parsed.includes(undefined)
+      && !syncFiles.some(({ text }) => elsewhere.test(text))
+      // Without a config, these use the defaults and another tokens.json, which a new config would change.
+      && (hasConfig || (!plain && !ownTokens))
+    ) merged = mergeConfigs(current, hasConfig, configs);
+    if (!merged) {
+      byHand.push(`These commands do not fit one config file. Set "input", "out", and "files" in ${configFileName}, run "figma-token sync" without them, then migrate again:`);
+      for (const { path, text } of syncFiles) for (const [command] of text.matchAll(anySync)) {
+        byHand.push(`  ${path}: ${command.replace(/(--figma-token[= ]+)[^\s$"]+/g, "$1***").trim()}`);
+      }
+    }
   }
 
   const next: Config = { ...(merged ?? current) };
   const writesDtcg = next.files ? next.files.includes("tokens.dtcg.json") : hasConfig || commandFiles.length > 0;
-  if (writesDtcg && !next.dtcg) next.dtcg = "legacy";
+  // A new config would change what the commands left for the user do.
+  if (writesDtcg && !next.dtcg && (hasConfig || !byHand.length)) next.dtcg = "legacy";
   const configText = hasConfig ? await readFile(join(cwd, configFileName), "utf8") : undefined;
   const raw = configText === undefined ? {} : JSON.parse(configText) as Record<string, unknown>;
   const defined = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
@@ -137,7 +174,14 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
     changes.push(`Update ${path}`);
   }
 
-  const removesSnapshot = !byHand.length && (merged !== undefined || hasConfig) && await exists(join(cwd, defaultSnapshot));
+  const removesSnapshot = !byHand.length && (merged !== undefined || hasConfig) && hasSnapshot;
+  // sync now compares with tokens.json, which commands for other files never wrote. The snapshot holds the same tokens.
+  const input = next.input ?? "tokens.json";
+  const needsTokens = merged !== undefined && !await exists(join(cwd, input));
+  if (needsTokens && hasSnapshot) {
+    writes.push({ path: input, contents: renderTokensJson(parsePluginTokens(await readFile(join(cwd, defaultSnapshot), "utf8"), defaultSnapshot)) });
+    changes.push(`Create ${input} from ${defaultSnapshot}`);
+  }
   if (removesSnapshot) changes.push(`Delete ${defaultSnapshot}, which sync no longer needs`);
 
   if (!changes.length && !byHand.length) {
@@ -147,7 +191,11 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   if (changes.length) log(dryRun ? "Would change:" : "Changed:");
   for (const change of changes) log(`- ${change}`);
   if (byHand.length) log(["Change by hand:", ...byHand].join("\n"));
+  if (needsTokens && !hasSnapshot) log(`Then run "npx figma-token sync" once and commit ${input}, which "sync --check" now compares with Figma.`);
   if (dryRun) return;
-  for (const { path, contents } of writes) await writeFile(join(cwd, path), contents);
+  for (const { path, contents } of writes) {
+    await mkdir(dirname(join(cwd, path)), { recursive: true });
+    await writeFile(join(cwd, path), contents);
+  }
   if (removesSnapshot) await rm(join(cwd, defaultSnapshot));
 }

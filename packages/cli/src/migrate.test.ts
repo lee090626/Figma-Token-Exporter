@@ -73,11 +73,10 @@ describe("migrate", () => {
 
   it("moves sync options into the config", async () => {
     await write("package.json", '{\n  "scripts": { "tokens": "figma-token sync --output ./design/tokens.json && figma-token sync --format variables-css --output ./src/variables.css --mode-selector \'.{mode}\'" }\n}\n');
-    await write(".github/workflows/a.yml", `- run: npx figma-token@1.0.0 sync --check --format=variables-css --output src/variables.css --file-key ${secret}\n  env: {}\n`);
+    await write(".github/workflows/a.yml", `- run: npx figma-token@1.0.0 sync --check --format=variables-css --output src/variables.css --mode-selector '.{mode}' --file-key ${secret}\n  env: {}\n`);
     await write(".figma-token/snapshot.json", []);
     expect(await usesConfig(cwd)).toBe(false);
     expect(await run()).toContain("Delete .figma-token/snapshot.json");
-    // The workflow did not set the selector, but the config now does for both.
     expect(await readConfig(cwd)).toMatchObject({ input: "design/tokens.json", out: "src", files: ["variables.css"], modeSelector: ".{mode}" });
     expect(await read("package.json")).toBe('{\n  "scripts": { "tokens": "figma-token sync" }\n}\n');
     expect(await read(".github/workflows/a.yml")).toBe(`- run: npx figma-token@1 sync --check --file-key ${secret}\n  env: {}\n`);
@@ -93,6 +92,52 @@ describe("migrate", () => {
     expect(logs).toContain("Change by hand:");
     expect(logs).toContain("package.json: figma-token sync --format theme-ts");
     expect(await read("package.json")).toBe(script);
+  });
+
+  const byHand = async (files: Record<string, unknown>) => {
+    for (const [name, value] of Object.entries(files)) await write(name, value);
+    const before = await Promise.all(Object.keys(files).map(read));
+    const logs = await run();
+    expect(logs).toContain("Change by hand:");
+    expect(await Promise.all(Object.keys(files).map(read))).toEqual(before);
+    if (!files["figma-token.config.json"]) await expect(access(join(cwd, "figma-token.config.json"))).rejects.toThrow();
+    return logs;
+  };
+  const scripts = (...commands: string[]) => ({ scripts: Object.fromEntries(commands.map((command, index) => [`s${index}`, command])) });
+  const css = "figma-token sync --format variables-css --output src/variables.css";
+
+  it.each([
+    ["other commands use the defaults", { "package.json": scripts("figma-token sync", "figma-token") }],
+    ["only one command sets the selector", { "package.json": scripts(`${css} && figma-token sync --format tailwind-css --output src/tailwind.css --mode-selector '.{mode}'`) }],
+    ["the config has a unit that sync did not read", { "package.json": scripts(css), "figma-token.config.json": { out: "src", files: ["variables.css"], unit: "rem" } }],
+    ["the config has another folder", { "package.json": scripts(css), "figma-token.config.json": { out: "lib", files: ["variables.css"] } }],
+    ["a step runs in another folder", { ".github/workflows/a.yml": `- run: npx ${css}\n  working-directory: web\n` }],
+    ["options are on the next lines", { ".github/workflows/a.yml": "- run: >\n    npx figma-token sync\n    --format variables-css\n    --output src/variables.css\n" }],
+    ["the installed version is older", { "package.json": { ...scripts(css), devDependencies: { "figma-token": "^1.4.0" } } }]
+  ])("leaves everything alone when %s", async (_name, files) => { await byHand(files); });
+
+  it("keeps a config without files, which means all files", async () => {
+    await write("figma-token.config.json", { out: "src" });
+    await write("package.json", scripts(css));
+    await run();
+    expect(JSON.parse(await read("figma-token.config.json"))).toEqual({ out: "src", dtcg: "legacy" });
+    expect(await read("package.json")).toBe(JSON.stringify(scripts("figma-token sync")));
+  });
+
+  it("does not print a token written in a command", async () => {
+    expect(await byHand({ "package.json": scripts("figma-token sync --input x.json --figma-token figd_abc", "figma-token sync") })).not.toContain("figd_abc");
+  });
+
+  it("keeps sync --check passing by creating tokens.json from the snapshot", async () => {
+    await write("package.json", scripts(css));
+    await write(".figma-token/snapshot.json", [token("spacing/md", 8)]);
+    expect(await run()).toContain("Create tokens.json from .figma-token/snapshot.json");
+    expect(parsePluginTokens(await read("tokens.json"), "tokens.json")).toEqual([token("spacing/md", 8)]);
+  });
+
+  it("says to sync once when there is no snapshot", async () => {
+    await write("package.json", scripts(css));
+    expect(await run()).toContain('Then run "npx figma-token sync" once');
   });
 });
 
