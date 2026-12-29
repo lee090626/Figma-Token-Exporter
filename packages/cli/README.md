@@ -132,7 +132,18 @@ Regenerate the files once; `--check` fails until you do. Tailwind font sizes mov
 
 ## Advanced Sync
 
-The hidden `sync` command retains the previous single-format, snapshot, and Figma REST API flow for advanced users. It accepts `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, `--figma-token`, `--file-key`, `--mode-selector`, `--check`, and `--dry-run`.
+`sync` reads variables from the Figma REST API, which needs an Enterprise plan. With a `figma-token.config.json` it updates `tokens.json` and the configured files, and keeps the styles already in `tokens.json`. Pass the credentials as `FIGMA_TOKEN` and `FIGMA_FILE_KEY`, or with `--figma-token` and `--file-key`; `--check` and `--dry-run` work as usual.
+
+The older options `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, and `--mode-selector` keep working in 1.x and go away in 2.0.
+
+## Preparing For 2.0
+
+The CLI prints a notice to stderr when a run depends on something 2.0 changes. Output and exit codes stay the same. `migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows so the generated files stay the same, and lists what it cannot move:
+
+```bash
+npx figma-token migrate --dry-run
+npx figma-token migrate
+```
 
 For Plugin usage and project-wide documentation, see <https://github.com/lee090626/Figma-Token-Exporter>.
 

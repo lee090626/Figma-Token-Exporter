@@ -135,6 +135,15 @@ export function isDesignTokenArray(value: unknown): value is DesignToken[] {
   );
 }
 
+/** Reads the tokens.json of version 2, { "version": 2, "tokens": [...] }. Undefined for any other shape. */
+export function readVersionedTokens(value: unknown): DesignToken[] | undefined {
+  if (!isRecord(value) || typeof value.version !== "number" || !Array.isArray(value.tokens)) return undefined;
+  if (value.version !== 2) throw new Error(`tokens.json has format version ${value.version}, which this CLI does not know.\nUpdate the CLI: npm install -D figma-token@latest`);
+  if (isDesignTokenArray(value.tokens)) return value.tokens;
+  const unknownType = unknownTokenType(value.tokens);
+  throw new Error(unknownType ? `Unknown token type "${unknownType}" in tokens.json\nUpdate the CLI: npm install -D figma-token@latest` : "tokens.json holds a token that is not valid.");
+}
+
 /** Lowercase without separators, so "Font Size", "font-size", and "fontSize" match. */
 const nameKey = (value = "") => value.toLowerCase().replace(/[-_\s]/g, "");
 const styleOnlyTypes: TokenType[] = ["typography", "shadow"];
@@ -666,6 +675,12 @@ function sortBy<T>(items: T[], tokenOf: (item: T) => DesignToken, tieBreak: (a: 
     .map(({ item }) => item);
 }
 const sortTokens = (tokens: DesignToken[]) => sortBy(tokens, (token) => token);
+
+/** Tokens read from variables only, with the style tokens of an earlier export, which the REST API does not give. */
+export function keepStyles(previous: DesignToken[], current: DesignToken[]): DesignToken[] {
+  const collections: readonly string[] = Object.values(styleCollections);
+  return sortTokens([...current, ...previous.filter(({ collection }) => collection !== undefined && collections.includes(collection))]);
+}
 
 export function diffTokens(previous: DesignToken[], current: DesignToken[]): TokenDiff[] {
   const before = new Map(previous.map((token) => [identity(token), token]));

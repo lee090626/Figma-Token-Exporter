@@ -9,6 +9,7 @@ import {
   renderTailwindTheme,
   renderTheme,
   renderTokensJson,
+  readVersionedTokens,
   unknownTokenType,
   upgradeLegacyTokens,
   withoutCollections,
@@ -89,6 +90,8 @@ export function parsePluginTokens(text: string, source: string): DesignToken[] {
   } catch {
     throw new Error(`Invalid JSON: ${source}`);
   }
+  const versioned = readVersionedTokens(raw);
+  if (versioned) return versioned;
   if (isDesignTokenArray(raw)) return raw;
   const legacy = upgradeLegacyTokens(raw);
   const unknownType = legacy ? undefined : unknownTokenType(raw);

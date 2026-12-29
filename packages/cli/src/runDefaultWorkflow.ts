@@ -1,5 +1,6 @@
 import { relative, resolve } from "node:path";
 import { readConfig } from "./config.js";
+import { deprecations, warnDeprecations } from "./deprecations.js";
 import {
   checkTokenFiles,
   defaultInputFile,
@@ -24,6 +25,8 @@ export function defaultInputError(error: unknown, inputPath: string, cwd: string
   throw error;
 }
 
+export type Settings = Awaited<ReturnType<typeof resolveSettings>>;
+
 /** Options from the command line win over figma-token.config.json, which wins over the defaults. */
 export async function resolveSettings(input: string | undefined, options: DefaultWorkflowOptions, cwd: string) {
   const config = await readConfig(cwd);
@@ -45,6 +48,7 @@ export async function runDefaultWorkflow(input: string | undefined, options: Def
 
   const settings = await resolveSettings(input, options, cwd);
 
+  warnDeprecations(deprecations(settings));
   try {
     if (options.check) return await checkTokenFiles(settings);
     await exportTokenFiles({ ...settings, dryRun: options.dryRun });

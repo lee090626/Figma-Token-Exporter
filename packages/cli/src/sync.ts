@@ -1,8 +1,9 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { access, appendFile, mkdir, readFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import {
   diffTokens,
   isDesignTokenArray,
+  keepStyles,
   normalizeFigmaVariables,
   renderCssVariables,
   renderDtcgJson,
@@ -13,7 +14,11 @@ import {
   type DesignToken,
   type UnsupportedReason
 } from "@lee090626/core";
+import { applyTokens, readPrevious } from "./applyTokens.js";
+import { configFileName } from "./config.js";
+import { checkTokenFiles } from "./exportTokens.js";
 import { fetchFigmaVariables } from "./figma/fetchFigmaVariables.js";
+import { resolveSettings } from "./runDefaultWorkflow.js";
 import { writeFilesAtomically } from "./writeFiles.js";
 
 export interface SyncOptions {
@@ -82,7 +87,7 @@ function aliasSkippedMessage(name: string, reason: "alias-target-missing" | "ali
   return `alias ${reason.replace(/^alias-/, "").replace(/-/g, " ")} skipped: ${name}${suffix}`;
 }
 
-async function readCurrentTokens(options: SyncOptions, warn: (message: string) => void): Promise<DesignToken[]> {
+async function readCurrentTokens(options: Pick<SyncOptions, "input" | "fileKey" | "figmaToken">, warn: (message: string) => void): Promise<DesignToken[]> {
   const { input, fileKey, figmaToken } = options;
   let source: unknown;
   if (input) source = await readJson(input);
@@ -155,4 +160,44 @@ export async function sync(options: SyncOptions, log = console.log, warn = conso
     { path: options.output, contents: render(current, options) },
     { path: options.snapshot, contents: renderTokensJson(current) }
   ]);
+}
+
+export const defaultSnapshot = ".figma-token/snapshot.json";
+
+/** Projects with a config file use it, unless they already keep a snapshot from the options sync had before. */
+export async function usesConfig(cwd = process.cwd()): Promise<boolean> {
+  const exists = (path: string) => access(join(cwd, path)).then(() => true, () => false);
+  return await exists(configFileName) && !await exists(defaultSnapshot);
+}
+
+export interface ConfigSyncOptions {
+  dryRun?: boolean;
+  check?: boolean;
+  figmaToken?: string;
+  fileKey?: string;
+  cwd?: string;
+}
+
+/** Reads variables from Figma and does what "paste" does with them. */
+export async function syncProject({ dryRun, check, cwd = process.cwd(), ...source }: ConfigSyncOptions, log = console.log, warn = console.warn): Promise<0 | 1 | undefined> {
+  if (check && dryRun) throw new Error("--check and --dry-run cannot be used together.");
+  const settings = await resolveSettings(undefined, {}, cwd);
+  const variables = await readCurrentTokens(source, warn);
+  const previous = await readPrevious(settings.input);
+  const tokens = keepStyles(previous, variables);
+  if (!check) {
+    await applyTokens(previous, tokens, { settings, cwd, dryRun }, log);
+    return undefined;
+  }
+  const diffs = diffTokens(previous, tokens);
+  const input = relative(cwd, settings.input);
+  const status = diffs.length ? `Out of date with Figma: ${input} (${diffs.length} token(s) changed)` : `✓ Up to date with Figma: ${input}`;
+  log(status);
+  for (const { type, token } of diffs) log(`- ${type} ${token.path.join("/")}`);
+  const filesCode = previous.length ? await checkTokenFiles(settings, log) : 1;
+  const isOutdated = diffs.length > 0 || filesCode === 1;
+  const fix = "npx figma-token sync";
+  if (isOutdated) log(`Fix: ${fix}`);
+  await writeStepSummary(status, isOutdated ? fix : undefined, diffs);
+  return isOutdated ? 1 : 0;
 }
