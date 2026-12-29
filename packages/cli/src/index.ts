@@ -22,6 +22,7 @@ const program = new Command()
   .option("--out <directory>", "출력 폴더 (default: ./figma-token-output)")
   .option("--dry-run", "파일을 쓰지 않고 생성 결과를 확인")
   .option("--check", "현재 토큰 파일이 최신인지 확인")
+  .option("--mode-selector <selector>", "mode별 CSS 선택자, {mode} 자리에 mode 이름 (default: [data-theme~=\"{mode}\"])")
   .action(async (input, options) => {
     const exitCode = await runDefaultWorkflow(input, options);
     if (exitCode === 1) process.exitCode = exitCode;
@@ -37,6 +38,7 @@ program.command("sync", { hidden: true })
   .option("--file-key <key>", "Figma file key")
   .option("--dry-run", "파일을 쓰지 않고 diff만 출력", false)
   .option("--check", "출력 파일이 Figma 최신 상태인지 확인 (다르면 exit 1)", false)
+  .option("--mode-selector <selector>", "mode별 CSS 선택자, {mode} 자리에 mode 이름 (default: [data-theme~=\"{mode}\"])")
   .action(async (options) => {
     const exitCode = await sync({
       ...options,

@@ -24,6 +24,9 @@ export interface PluginVariable {
   description: string;
   variableCollectionId: string;
   resolvedType: "BOOLEAN" | "FLOAT" | "STRING" | "COLOR";
+  scopes?: string[];
+  /** True for library variables: aliases to them resolve, but they are not exported. */
+  remote?: boolean;
   valuesByMode: Record<string, unknown>;
 }
 
@@ -35,6 +38,19 @@ const aliasSkippedMessage = (name: string, reason: "alias-target-missing" | "ali
   const suffix = collection ? ` (collection: ${collection})` : "";
   return `alias ${reason.replace(/^alias-/, "").replace(/-/g, " ")} skipped: ${name}${suffix}`;
 };
+/** Ids that variables point to but the list does not contain, such as library variables. */
+export function missingAliasIds(variables: PluginVariable[]): string[] {
+  const known = new Set(variables.map(({ id }) => id));
+  const missing = new Set<string>();
+  for (const { valuesByMode } of variables) {
+    for (const value of Object.values(valuesByMode)) {
+      if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "VARIABLE_ALIAS") continue;
+      if ("id" in value && typeof value.id === "string" && !known.has(value.id)) missing.add(value.id);
+    }
+  }
+  return [...missing];
+}
+
 export type SkipReason = "unclassified-float" | "unsupported-type" | "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
 export interface SkippedVariable { name: string; reason: SkipReason; collection?: string }
 

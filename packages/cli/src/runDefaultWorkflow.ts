@@ -9,6 +9,7 @@ export interface DefaultWorkflowOptions {
   out?: string;
   dryRun?: boolean;
   check?: boolean;
+  modeSelector?: string;
 }
 
 function outputDirectory(options: DefaultWorkflowOptions): string {
@@ -29,12 +30,13 @@ export async function runDefaultWorkflow(input: string | undefined, options: Def
 
   const usesDefaultInput = !input;
   const inputPath = input ?? defaultInputFile();
+  const { modeSelector } = options;
 
   try {
     if (options.check) {
-      return checkTokenFiles({ input: inputPath, output: outputDirectory(options) });
+      return checkTokenFiles({ input: inputPath, output: outputDirectory(options), modeSelector });
     }
-    await exportTokenFiles({ input: inputPath, output: outputDirectory(options), dryRun: options.dryRun });
+    await exportTokenFiles({ input: inputPath, output: outputDirectory(options), dryRun: options.dryRun, modeSelector });
   } catch (error) {
     return defaultInputError(error, usesDefaultInput);
   }

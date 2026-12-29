@@ -266,19 +266,18 @@
           <span class="ring" aria-hidden="true"></span>
           <div class="step-body" style="gap: 10px">
             <div>
-              <div class="row"><p class="step-title" style="flex: 1; min-width: 200px">PR마다 Figma와 코드 차이 검사</p><button id="undoStep3" class="link when-done" type="button">되돌리기</button></div>
-              <p class="muted" style="margin-top: 2px">Figma 값이 바뀌었는데 코드가 그대로면 PR이 실패해요. 머지 전에 어긋난 토큰을 잡아냅니다.</p>
+              <div class="row"><p class="step-title" style="flex: 1; min-width: 200px">PR마다 tokens.json과 코드 차이 검사</p><button id="undoStep3" class="link when-done" type="button">되돌리기</button></div>
+              <p class="muted" style="margin-top: 2px">tokens.json만 바뀌고 생성 파일이 그대로면 PR이 실패해요. Figma Enterprise에서는 Figma의 최신 값과 바로 비교할 수도 있어요.</p>
             </div>
             <figure class="example">
-              <figcaption><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--danger)"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><b>figma-token / check</b><span class="muted">실패 · 토큰 2개 다름</span><span class="tag">예시</span></figcaption>
+              <figcaption><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--danger)"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg><b>figma-token / check</b><span class="muted">실패 · 파일 2개 다름</span><span class="tag">예시</span></figcaption>
               <div class="diff mono">
-                <span class="muted">token</span><span class="muted">code</span><span class="muted">Figma</span>
-                <span>color/primary</span><span class="bad">#5e6ad2</span><span class="good">#4f5bd5</span>
-                <span>radius/md</span><span class="bad">12</span><span class="good">10</span>
+                <span>theme.ts</span><span class="bad">changed</span><span></span>
+                <span>variables.css</span><span class="bad">changed</span><span></span>
               </div>
               <footer>고치려면 <code style="color: var(--text)">$ npx figma-token</code><span style="margin-left: auto">Checked by figma-token</span></footer>
             </figure>
-            <p class="muted">Secrets에 <code style="color: var(--text)">FIGMA_TOKEN</code>, <code style="color: var(--text)">FIGMA_FILE_KEY</code> 등록 후 <code style="color: var(--text)">.github/workflows/</code>에 추가</p>
+            <p class="muted"><code style="color: var(--text)">.github/workflows/</code>에 추가하세요. 토큰이나 Secrets는 필요 없어요.</p>
             <div class="row">
               <button id="copyWorkflow" type="button">workflow 복사</button>
               <button id="downloadWorkflow" class="mono" type="button">figma-token.yml</button>
@@ -293,13 +292,13 @@
 
         <div id="celebrate" class="celebrate" role="status" hidden>
           <span class="blob happy mal-hop" aria-hidden="true"></span>
-          <div><strong>연결 끝! 이제 PR마다 자동으로 검사돼요</strong><p class="muted" style="margin-top: 2px">Figma에서 토큰이 바뀌면 다음 PR에서 바로 알려드려요.</p></div>
+          <div><strong>연결 끝! 이제 PR마다 자동으로 검사돼요</strong><p class="muted" style="margin-top: 2px">tokens.json과 생성 파일이 어긋나면 PR에서 알려드려요.</p></div>
         </div>
         <div id="nextStep" class="next"><span id="remaining" class="mono"></span><span id="nextText"></span></div>
 
         <details class="help">
           <summary>막혔을 때 도움말 <span style="font-weight: 400">· 3</span></summary>
-          <details><summary>Secrets는 어디서 등록하나요?</summary><p>GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret에서 <code>FIGMA_TOKEN</code>, <code>FIGMA_FILE_KEY</code>를 추가하세요.</p></details>
+          <details><summary>Figma Enterprise인데 Secrets는 어디서 등록하나요?</summary><p>GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret에서 <code>FIGMA_TOKEN</code>, <code>FIGMA_FILE_KEY</code>를 추가하세요.</p></details>
           <details><summary>FIGMA_FILE_KEY는 어디에 있나요?</summary><p>Figma 파일 주소 <code>figma.com/design/<b>여기</b>/파일이름</code>의 가운데 부분이에요.</p></details>
           <details><summary>npx figma-token이 실행되지 않아요</summary><p>Node.js 18 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.</p></details>
         </details>
@@ -396,6 +395,17 @@
       <header class="topbar"><h1>패치내역</h1></header>
       <div class="body">
         <article class="patch">
+          <h2>v0.3.0 <span class="muted">2026.12.29</span></h2>
+          <ul>
+            <li>라이트·다크 같은 모든 모드를 내보내요. data-theme="dark"로 바꿀 수 있어요.</li>
+            <li>다른 변수를 참조하는 토큰은 CSS에서 var()로 이어져요.</li>
+            <li>라이브러리 변수를 참조하는 토큰도 빠지지 않아요.</li>
+            <li>Figma scope로 숫자 변수의 타입을 알아내요. 한글 이름도 그대로 써요.</li>
+            <li>Tailwind 글자 크기가 --text-*로 바뀌어 text-body 같은 클래스가 동작해요.</li>
+            <li>처음 한 번은 모드와 참조 정보가 더해져 변경 토큰이 많이 보일 수 있어요.</li>
+          </ul>
+        </article>
+        <article class="patch">
           <h2>v0.2.0 <span class="muted">2026.12.23</span></h2>
           <ul>
             <li>Components 메뉴가 생겼어요. 현재 페이지의 Component와 Component Set을 선택하지 않아도 분석해요.</li>
@@ -440,20 +450,22 @@
     const utf8Flag = 0x0800;
     const textEncoder = new TextEncoder();
     const workflowYaml = [
-      "name: Figma token drift",
+      "name: Figma token check",
       "on: [pull_request]",
       "jobs:",
       "  figma-drift:",
       "    runs-on: ubuntu-latest",
       "    steps:",
       "      - uses: actions/checkout@v4",
-      "      # --format, --output을 프로젝트의 토큰 파일에 맞게 바꾸세요.",
-      "      - run: npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css",
-      "        env:",
+      "      # tokens.json과 생성된 파일이 같은지 검사해요. --out으로 폴더를 바꿨다면 여기에도 붙이세요.",
+      "      - run: npx figma-token --check",
+      "      # Figma Enterprise라면 위 줄 대신 아래를 쓰세요. Figma의 최신 값과 직접 비교해요.",
+      "      # - run: npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css",
+      "      #   env:",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression, not a JS template
-      "          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}",
+      "      #     FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression, not a JS template
-      "          FIGMA_FILE_KEY: ${{ secrets.FIGMA_FILE_KEY }}",
+      "      #     FIGMA_FILE_KEY: ${{ secrets.FIGMA_FILE_KEY }}",
       ""
     ].join("\n");
     const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
@@ -587,15 +599,16 @@
       $("board").replaceChildren(...columns);
     }
 
-    function createTokenCard({ name, type, value }, index) {
+    function createTokenCard(token, index) {
+      const { name, type, value, modes = [] } = token;
       const card = document.createElement("button");
       const mark = document.createElement("span");
       const label = document.createElement("span");
       const detail = document.createElement("span");
-      const valueText = type === "color" && value ? toHex(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
+      const valueText = `${formatValue(token)}${modes.length ? ` +${modes.length}` : ""}`;
       card.type = "button";
       card.className = "token";
-      card.title = `${name} · 이름 복사`;
+      card.title = `${name} · ${describeToken(token)} · 이름 복사`;
       mark.setAttribute("aria-hidden", "true");
       if (type === "color" && value) {
         mark.className = "blob";
@@ -709,7 +722,7 @@
 
     // Reason ids come from exportVariables.ts SkipReason.
     const skipReasons = {
-      "unclassified-float": ["타입을 알 수 없는 숫자", "이름을 spacing/, radius/, size/, fontSize/, opacity/, borderWidth/처럼 타입으로 시작하게 바꾸세요."],
+      "unclassified-float": ["타입을 알 수 없는 숫자", "Figma 변수 설정에서 scope를 하나만 고르거나, 이름을 spacing/, radius/, size/, fontSize/, opacity/, borderWidth/로 시작하게 바꾸세요."],
       "unsupported-type": ["문자열·불리언 변수", "토큰으로 내보내지 않는 타입이에요. 필요 없다면 그대로 두셔도 돼요."],
       "alias-target-missing": ["참조 대상을 찾을 수 없음", "참조하던 변수가 지워졌거나 이 파일에 없어요. 참조를 다시 연결하세요."],
       "alias-cycle": ["순환 참조", "서로를 참조하는 변수 중 하나를 직접 값으로 바꾸세요."],
@@ -767,7 +780,7 @@
       }) : [];
       $("changesList").replaceChildren(...header, ...(changes || []).flatMap(({ type, token, previous }) => {
         const [label, tone] = labels[type];
-        const cells = [label, token.name, type === "added" ? "" : formatValue(previous || token), type === "removed" ? "" : formatValue(token)];
+        const cells = [label, token.name, type === "added" ? "" : describeToken(previous || token), type === "removed" ? "" : describeToken(token)];
         return cells.map((text, index) => {
           const cell = document.createElement("span");
           cell.textContent = index === 3 && text && type === "changed" ? `→ ${text}` : text;
@@ -779,6 +792,12 @@
 
     function formatValue({ type, value }) {
       return type === "color" && value ? toHex(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
+
+    // "#ffffff (color/white) · Dark #000000": every mode, with the token each value points to.
+    function describeToken({ type, value, alias, modes = [] }) {
+      const describe = (entry) => `${formatValue({ type, value: entry.value })}${entry.alias ? ` (${entry.alias})` : ""}`;
+      return [describe({ value, alias }), ...modes.map((mode) => `${mode.name} ${describe(mode)}`)].join(" · ");
     }
 
     // explicit: the user pressed "save baseline"; downloads also save, but silently.

@@ -106,7 +106,7 @@ describe("sync", () => {
     await expect(sync({ input, output, snapshot, format: "tokens-json", exportName: "theme", dryRun: false, check: true }, (message) => logs.push(message))).resolves.toBe(1);
     expect(logs).toContain("changed spacing/base");
     expect(logs).toContain(`Out of date with Figma: ${output} (changed)`);
-    expect(logs).toContain(`Fix: npx figma-token sync --format tokens-json --output ${output}`);
+    expect(logs).toContain(`Fix: npx figma-token sync --input ${input} --format tokens-json --output ${output}`);
     expect(await readFile(output, "utf8")).toBe(before);
   });
 
@@ -117,6 +117,20 @@ describe("sync", () => {
     await writeFile(input, JSON.stringify({ variables: {} }));
     await expect(sync({ input, output, snapshot: join(dir, "snapshot.json"), format: "tokens-json", exportName: "theme", dryRun: false, check: true }, () => {})).resolves.toBe(1);
     await expect(access(output)).rejects.toThrow();
+  });
+
+  it("prints a fix command that repeats options changing the output", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "figma-token-"));
+    const input = join(dir, "input.json");
+    const output = join(dir, "variables.css");
+    const options = { input, output, snapshot: join(dir, "snapshot.json"), format: "variables-css" as const, exportName: "theme", dryRun: false, modeSelector: ".{mode}" };
+    await writeFile(input, JSON.stringify([{ name: "spacing/a", path: ["spacing", "a"], type: "spacing", value: 8, mode: "Light", modes: [{ name: "Dark", value: 4 }] }]));
+    const logs: string[] = [];
+    await expect(sync({ ...options, check: true }, (message) => logs.push(message))).resolves.toBe(1);
+    expect(logs).toContain(`Fix: npx figma-token sync --input ${input} --format variables-css --output ${output} --mode-selector '.{mode}'`);
+    await sync(options, () => {});
+    expect(await readFile(output, "utf8")).toContain(".dark {");
+    await expect(sync({ ...options, check: true }, () => {})).resolves.toBe(0);
   });
 
   it("rejects check with dry-run", async () => {
@@ -137,7 +151,7 @@ describe("sync", () => {
       await sync({ input, output, snapshot: join(dir, "snapshot.json"), format: "tokens-json", exportName: "theme", dryRun: false, check: true }, () => {});
       const contents = await readFile(summary, "utf8");
       expect(contents).toContain("| added | `spacing/base` |");
-      expect(contents).toContain(`npx figma-token sync --format tokens-json --output ${output}`);
+      expect(contents).toContain(`npx figma-token sync --input ${input} --format tokens-json --output ${output}`);
     });
   });
 });

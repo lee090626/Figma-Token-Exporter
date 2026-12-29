@@ -2,12 +2,14 @@
 
 import { isDesignTokenArray, type DesignToken } from "@lee090626/core";
 import { createComponentManifest, collectVariableIds, createFrameManifest, frameManifestFiles } from "./componentManifest.js";
-import { createExports } from "./exportVariables.js";
+import { createExports, missingAliasIds, type PluginCollection, type PluginVariable } from "./exportVariables.js";
 
 const WAITLIST_URL = "https://github.com/lee090626/Figma-Token-Exporter/issues/new?template=team-waitlist.yml";
 const PROGRESS_KEY = "connectProgress";
 // Stored on the document so everyone editing the file shares the same baseline.
 const BASELINE_KEY = "tokenBaseline";
+// Figma allows 100 kB per plugin data entry, and one character takes up to 3 bytes.
+const BASELINE_CHUNK = 30_000;
 
 // Fixed size: width 880, height matches the visible canvas.
 figma.showUI(__html__, { width: 880, height: Math.max(320, Math.round(figma.viewport.bounds.height * figma.viewport.zoom)), themeColors: true });
@@ -85,7 +87,12 @@ async function pause() {
 
 function readBaseline(): { tokens: DesignToken[]; savedAt: number } | null {
   try {
-    const saved = JSON.parse(figma.root.getPluginData(BASELINE_KEY) || "null");
+    let saved = JSON.parse(figma.root.getPluginData(BASELINE_KEY) || "null");
+    // Baselines saved before v0.3.0 hold the tokens in this one entry.
+    if (saved && typeof saved.chunks === "number") {
+      const chunks = Array.from({ length: saved.chunks }, (_, index) => figma.root.getPluginData(`${BASELINE_KEY}.${index}`));
+      saved = { savedAt: saved.savedAt, tokens: JSON.parse(chunks.join("")) };
+    }
     return saved && isDesignTokenArray(saved.tokens) && typeof saved.savedAt === "number" ? saved : null;
   } catch {
     return null;
@@ -97,7 +104,12 @@ function saveBaseline(tokensJson: string) {
     const tokens: unknown = JSON.parse(tokensJson);
     if (!isDesignTokenArray(tokens)) return { ok: false };
     const savedAt = Date.now();
-    figma.root.setPluginData(BASELINE_KEY, JSON.stringify({ tokens, savedAt }));
+    const json = JSON.stringify(tokens);
+    const chunks = Math.ceil(json.length / BASELINE_CHUNK);
+    for (let index = 0; index < chunks; index++) {
+      figma.root.setPluginData(`${BASELINE_KEY}.${index}`, json.slice(index * BASELINE_CHUNK, (index + 1) * BASELINE_CHUNK));
+    }
+    figma.root.setPluginData(BASELINE_KEY, JSON.stringify({ savedAt, chunks }));
     return { ok: true, savedAt };
   } catch {
     // View-only files cannot store plugin data.
@@ -119,17 +131,34 @@ function errorMessage(error: unknown) {
 
 async function sendVariables(requestId?: number) {
   const baseline = readBaseline();
-  const [collections, variables] = await Promise.all([
+  const [localCollections, localVariables] = await Promise.all([
     figma.variables.getLocalVariableCollectionsAsync(),
     figma.variables.getLocalVariablesAsync()
   ]);
-  const exports = createExports(
-    collections.map(({ id, name, defaultModeId, modes }) => ({ id, name, defaultModeId, modes })),
-    variables.map(({ id, name, description, variableCollectionId, resolvedType, valuesByMode }) =>
-      ({ id, name, description, variableCollectionId, resolvedType, valuesByMode })),
-    baseline?.tokens ?? null
-  );
+  const { collections, variables } = await withLibraryTargets(localCollections.map(copyCollection), localVariables.map(copyVariable));
+  const exports = createExports(collections, variables, baseline?.tokens ?? null);
   figma.ui.postMessage({ type: "exports", requestId, baselineSavedAt: baseline?.savedAt ?? null, ...exports });
+}
+
+const copyCollection = ({ id, name, defaultModeId, modes }: VariableCollection): PluginCollection => ({ id, name, defaultModeId, modes });
+const copyVariable = ({ id, name, description, variableCollectionId, resolvedType, valuesByMode, scopes, remote }: Variable): PluginVariable =>
+  ({ id, name, description, variableCollectionId, resolvedType, valuesByMode, scopes, remote });
+
+// Adds the library variables that local aliases lead to, and their collections. Ids Figma cannot load stay missing and are reported.
+async function withLibraryTargets(collections: PluginCollection[], variables: PluginVariable[]) {
+  const tried = new Set<string>();
+  const allVariables = [...variables];
+  for (;;) {
+    const ids = missingAliasIds(allVariables).filter((id) => !tried.has(id));
+    if (!ids.length) break;
+    for (const id of ids) tried.add(id);
+    const loaded = await Promise.all(ids.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));
+    allVariables.push(...loaded.filter((variable) => variable !== null).map((variable) => ({ ...copyVariable(variable), remote: true })));
+  }
+  const known = new Set(collections.map(({ id }) => id));
+  const collectionIds = [...new Set(allVariables.map((variable) => variable.variableCollectionId))].filter((id) => !known.has(id));
+  const loaded = await Promise.all(collectionIds.map((id) => figma.variables.getVariableCollectionByIdAsync(id).catch(() => null)));
+  return { collections: [...collections, ...loaded.filter((collection) => collection !== null).map(copyCollection)], variables: allVariables };
 }
 
 async function sendSelectionManifests(requestId = 0) {

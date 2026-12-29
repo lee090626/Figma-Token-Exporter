@@ -101,3 +101,28 @@ it("skips a component deleted while the scan is paused", async () => {
   const [{ file }] = posts[0].manifests as Array<{ file: string }>;
   expect(JSON.parse(file).components.map(({ component }: { component: { name: string } }) => component.name)).toEqual(["C0", "C2"]);
 });
+
+it("resolves aliases into a library, and restores a baseline larger than one plugin data entry", async () => {
+  const variable = (id: string, name: string, value: unknown) => ({ id, name, description: "", variableCollectionId: "c", resolvedType: "COLOR", valuesByMode: { m: value }, scopes: [], remote: false });
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  const locals = [variable("link", "color/link", { type: "VARIABLE_ALIAS", id: "lib" }), ...Array.from({ length: 600 }, (_, index) => variable(`v${index}`, `color/n${index}`, white))];
+  const { figma, posts, getVariableByIdAsync } = await openPlugin(async () => locals);
+  getVariableByIdAsync.mockImplementation(async (id: string) => variable(id, "color/library", white) as never);
+  const data = new Map<string, string>();
+  Object.assign(figma.root, { getPluginData: (key: string) => data.get(key) ?? "", setPluginData: (key: string, value: string) => data.set(key, value) });
+  const refresh = async (requestId: number) => {
+    figma.ui.onmessage({ type: "refresh", requestId });
+    return vi.waitFor(() => {
+      const post = posts.find((candidate) => candidate.type === "exports" && candidate.requestId === requestId);
+      if (!post) throw new Error("no exports yet");
+      return post as typeof post & { count: number; changes: unknown; files: Record<string, string> };
+    });
+  };
+  const first = await refresh(5);
+  expect(first.count).toBe(601);
+  expect(first.files["variables.css"]).toContain("--color-link: #ffffff;");
+  figma.ui.onmessage({ type: "save-baseline", tokens: first.files["tokens.json"] });
+  expect(data.size).toBeGreaterThan(2);
+  expect(Math.max(...[...data.values()].map((value) => value.length))).toBeLessThanOrEqual(30_000);
+  expect((await refresh(6)).changes).toEqual([]);
+});

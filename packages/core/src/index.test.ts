@@ -94,6 +94,7 @@ describe("core", () => {
           },
         },
         {
+          "alias": "color/brand/primary",
           "collection": "Brand",
           "mode": "Light",
           "name": "color/brand/alias",
@@ -113,6 +114,17 @@ describe("core", () => {
         {
           "collection": "Brand",
           "mode": "Light",
+          "modes": [
+            {
+              "name": "Dark",
+              "value": {
+                "a": 1,
+                "b": 0,
+                "g": 0,
+                "r": 0,
+              },
+            },
+          ],
           "name": "color/brand/primary",
           "path": [
             "color",
@@ -509,7 +521,7 @@ describe("core", () => {
       expect(output).toContain("radius-medium: 8px;");
       expect(output).toContain("border-width-thin: 1px;");
       expect(output).toContain("size-icon: 20px;");
-      expect(output).toContain("font-size-body: 16px;");
+      expect(output).toContain(output === files["tailwind.css"] ? "--text-body: 16px;" : "font-size-body: 16px;");
       expect(output).toContain("opacity-disabled: 0.5;");
       expect(output).not.toContain("opacity-disabled: 0.5px;");
     }
@@ -662,5 +674,152 @@ describe("upgradeLegacyTokens", () => {
     expect(upgradeLegacyTokens([{ name: "x", path: ["x"], type: "color", value: "red" }])).toBeUndefined();
     expect(() => upgradeLegacyTokens([{ name: "Misc", path: ["Misc"], type: "number", value: 3 }]))
       .toThrow("Cannot classify legacy number token: Misc");
+  });
+});
+
+describe("modes and aliases", () => {
+  const color = (value: number) => ({ r: value, g: value, b: value, a: 1 });
+  const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+  const variable = (name: string, variableCollectionId: string, valuesByMode: Record<string, unknown>, extra = {}) =>
+    ({ name, variableCollectionId, resolvedType: typeof Object.values(valuesByMode)[0] === "number" ? "FLOAT" : "COLOR", valuesByMode, ...extra });
+  const collection = (name: string, ...modes: string[]) => ({ name, defaultModeId: modes[0], modes: modes.map((mode) => ({ modeId: mode, name: mode })) });
+  const themed = normalizeFigmaVariables({
+    variableCollections: { p: collection("Primitives", "Value"), t: collection("Theme", "Light", "Dark"), c: collection("Component", "Default"), d: collection("Density", "Cozy", "Compact") },
+    variables: {
+      white: variable("color/white", "p", { Value: color(1) }),
+      black: variable("color/black", "p", { Value: color(0) }),
+      bg: variable("color/bg", "t", { Light: alias("white"), Dark: alias("black") }),
+      card: variable("color/card", "c", { Default: alias("bg") }),
+      gap: variable("spacing/gap", "d", { Cozy: 16, Compact: 8 })
+    }
+  });
+
+  it("keeps every mode and the alias path", () => {
+    expect(themed.find(({ name }) => name === "color/bg")).toMatchObject({
+      value: { r: 255 }, alias: "color/white", mode: "Light", modes: [{ name: "Dark", value: { r: 0 }, alias: "color/black" }]
+    });
+    expect(isDesignTokenArray(JSON.parse(renderTokensJson(themed)))).toBe(true);
+    expect(isDesignTokenArray([{ ...themed[0], modes: [{ name: "Dark", value: "#000" }] }])).toBe(false);
+  });
+
+  it("renders one CSS block per mode and declares dependent tokens again in it", () => {
+    const [root, ...blocks] = renderCssVariables(themed).split("\n\n");
+    expect(root).toContain("--color-bg: var(--color-white);");
+    expect(root).toContain("--color-card: var(--color-bg);");
+    const dark = blocks.find((block) => block.startsWith('[data-theme~="dark"] {'));
+    expect(dark).toContain("--color-bg: var(--color-black);");
+    expect(dark).toContain("--color-card: var(--color-bg);");
+    expect(dark).not.toContain("--spacing-gap");
+    expect(dark).not.toContain("--color-white:");
+    expect(blocks.map((block) => block.split(" {")[0]).sort()).toEqual(["compact", "cozy", "dark", "light"].map((mode) => `[data-theme~="${mode}"]`));
+  });
+
+  it("uses a custom mode selector and escapes a leading digit", () => {
+    expect(renderCssVariables(themed, { modeSelector: ".{mode}" })).toContain("\n.dark {");
+    const token: DesignToken = { ...themed.find(({ name }) => name === "spacing/gap") as DesignToken, modes: [{ name: "2xl", value: 32 }] };
+    expect(renderCssVariables([token], { modeSelector: ".{mode}" })).toContain("\n.\\32 xl {");
+    expect(() => renderCssVariables(themed, { modeSelector: ".dark" })).toThrow("must contain {mode}");
+  });
+
+  it("renders modes in the other formats", () => {
+    expect(renderTailwindTheme(themed)).toMatch(/^@theme \{[^}]*--color-bg: var\(--color-white\);/);
+    expect(renderScssVariables(themed)).toContain('  "dark": (\n    "color-card": #000000,\n    "color-bg": #000000,\n  ),');
+    expect(renderTheme(themed)).toContain("export const themeModes = {");
+    const dtcg = JSON.parse(renderDtcgJson(themed));
+    expect(dtcg.color.bg).toEqual({ $type: "color", $value: "{color.white}", $extensions: { "figma-token": { mode: "Light", modes: { Dark: "{color.black}" } } } });
+  });
+
+  it("falls back to the value when the alias target is missing, ambiguous, or has another unit", () => {
+    const token: DesignToken = { name: "opacity/a", path: ["opacity", "a"], type: "opacity", value: 0.5, alias: "spacing/x" };
+    expect(renderCssVariables([token])).toContain("--opacity-a: 0.5;");
+    expect(renderCssVariables([token, { name: "spacing/x", path: ["spacing", "x"], type: "spacing", value: 0.5 }])).toContain("--opacity-a: 0.5;");
+  });
+
+  it("redeclares a themed token in another theme's block when all its modes share one target", () => {
+    const result = normalizeFigmaVariables({
+      variableCollections: { b: collection("Brand", "A", "B"), t: collection("Theme", "Light", "Dark") },
+      variables: {
+        brand: variable("color/brand", "b", { A: color(1), B: color(0) }),
+        action: variable("color/action", "t", { Light: alias("brand"), Dark: alias("brand") }),
+        text: variable("color/text", "t", { Light: alias("brand"), Dark: color(1) })
+      }
+    });
+    const block = renderCssVariables(result).split("\n\n").find((candidate) => candidate.startsWith('[data-theme~="b"]'));
+    expect(block).toContain("--color-action: var(--color-brand);");
+    // Its value depends on Light/Dark as well, so this block must not override the Dark one.
+    expect(block).not.toContain("--color-text");
+  });
+
+  it("adds the collection name when collections share a token name, and links aliases to the right one", () => {
+    const result = normalizeFigmaVariables({
+      variableCollections: { m: collection("Mobile", "Value"), d: collection("Desktop", "Value") },
+      variables: {
+        m: variable("md", "m", { Value: 8 }, { scopes: ["GAP"] }),
+        d: variable("md", "d", { Value: 16 }, { scopes: ["GAP"] }),
+        c1: variable("color/bg", "m", { Value: color(1) }),
+        c2: variable("color/bg", "d", { Value: alias("c1") })
+      }
+    });
+    const css = renderCssVariables(result);
+    expect(css).toContain("--spacing-mobile-md: 8px;");
+    expect(css).toContain("--spacing-desktop-md: 16px;");
+    expect(css).toContain("--color-desktop-bg: var(--color-mobile-bg);");
+    expect(() => renderDtcgJson(result)).not.toThrow();
+    expect(() => renderTheme(result)).not.toThrow();
+  });
+
+  it("keeps breakpoint-style mode names apart", () => {
+    const token: DesignToken = { name: "spacing/a", path: ["spacing", "a"], type: "spacing", value: 1, mode: "<768", modes: [{ name: ">768", value: 2 }] };
+    expect(renderCssVariables([token])).toMatch(/~="lt-768"[\s\S]*~="gt-768"/);
+  });
+
+  it("matches the mode by name across collections", () => {
+    const result = normalizeFigmaVariables({
+      variableCollections: { t: collection("Theme", "Light", "Dark"), c: { name: "Component", defaultModeId: "1", modes: [{ modeId: "1", name: "Light" }, { modeId: "2", name: "Dark" }] } },
+      variables: { bg: variable("color/bg", "t", { Light: color(1), Dark: color(0) }), card: variable("color/card", "c", { 1: alias("bg"), 2: alias("bg") }) }
+    });
+    expect(result.find(({ name }) => name === "color/card")?.modes).toEqual([{ name: "Dark", value: { r: 0, g: 0, b: 0, a: 1 }, alias: "color/bg" }]);
+  });
+
+  it("resolves library variables without exporting them or linking to a local token of the same name", () => {
+    const result = normalizeFigmaVariables({
+      variableCollections: { t: collection("Theme", "Light"), lib: collection("Library", "Value") },
+      variables: {
+        local: variable("color/link", "t", { Light: alias("lib") }),
+        same: variable("color/brand", "t", { Light: color(1) }),
+        lib: variable("color/brand", "lib", { Value: color(0) }, { remote: true })
+      }
+    });
+    expect(result.map(({ name }) => name)).toEqual(["color/brand", "color/link"]);
+    expect(renderCssVariables(result)).toContain("--color-link: #000000;");
+  });
+
+  it("warns and drops only the mode that cannot be resolved", () => {
+    const warnings: string[] = [];
+    const [token] = normalizeFigmaVariables({
+      variableCollections: { t: collection("Theme", "Light", "Dark") },
+      variables: { bg: variable("color/bg", "t", { Light: color(1), Dark: alias("gone") }) }
+    }, { onAliasWarning: (name, reason) => warnings.push(`${reason}:${name}`) });
+    expect(token.modes).toBeUndefined();
+    expect(warnings).toEqual(["alias-target-missing:color/bg (mode: Dark)"]);
+  });
+
+  it("classifies numbers by scope and common names, and ignores mixed scopes", () => {
+    const result = normalizeFigmaVariables({
+      variableCollections: { c: collection("Misc", "Value") },
+      variables: {
+        a: variable("Card", "c", { Value: 4 }, { scopes: ["CORNER_RADIUS"] }),
+        b: variable("Space/400", "c", { Value: 16 }, { scopes: ["ALL_SCOPES"] }),
+        c: variable("Mixed", "c", { Value: 1 }, { scopes: ["GAP", "CORNER_RADIUS"] })
+      }
+    });
+    expect(result.map(generateVariableName)).toEqual(["radius-card", "spacing-space-400"]);
+  });
+
+  it("keeps non-Latin names and rejects names that become the same", () => {
+    const token = (name: string): DesignToken => ({ name, path: name.split("/"), type: "color", value: { r: 0, g: 0, b: 0, a: 1 } });
+    expect(renderCssVariables([token("color/기본"), token("color/배경")])).toContain("--color-기본: #000000;\n  --color-배경: #000000;");
+    expect(renderTheme([token("color/기본")])).toContain('"기본"');
+    expect(() => renderCssVariables([token("color/a-b"), token("color/a/b")])).toThrow("Duplicate variable name --color-a-b: color/a-b, color/a/b");
   });
 });
