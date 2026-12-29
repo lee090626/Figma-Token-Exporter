@@ -13,6 +13,7 @@ import {
   upgradeLegacyTokens,
   withoutCollections,
   type DesignToken,
+  type DtcgFormat,
   type LengthUnit
 } from "@lee090626/core";
 import { writeFilesAtomically } from "./writeFiles.js";
@@ -28,6 +29,8 @@ export interface ExportTokensOptions {
   modeSelector?: string;
   /** Unit for sizes, spacing, and text. "px" when absent. */
   unit?: LengthUnit;
+  /** Format of tokens.dtcg.json. "legacy" when absent. */
+  dtcg?: DtcgFormat;
   /** Collections to leave out of the generated files. */
   exclude?: string[];
   /** Files to generate or check. All of them when absent. */

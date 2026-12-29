@@ -1,6 +1,6 @@
 {
   "name": "figma-token",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Export Figma Variables to design token files.",
   "license": "MIT",
   "type": "module",

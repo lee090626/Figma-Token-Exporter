@@ -32,6 +32,7 @@ export async function resolveSettings(input: string | undefined, options: Defaul
     output: resolve(cwd, options.out ?? config.out ?? defaultOutputDirectory(cwd)),
     modeSelector: options.modeSelector ?? config.modeSelector,
     unit: config.unit,
+    dtcg: config.dtcg,
     exclude: config.exclude,
     only: options.only === undefined ? config.files : parseFileNames(options.only)
   };

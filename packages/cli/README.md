@@ -28,11 +28,14 @@ When tokens were removed, `paste` also lists the code that still uses them: CSS 
   "files": ["tailwind.css"],
   "modeSelector": ".{mode}",
   "unit": "rem",
-  "exclude": ["Primitives"]
+  "exclude": ["Primitives"],
+  "dtcg": "2025.10"
 }
 ```
 
 `"unit": "rem"` writes sizes, spacing, and text as rem with a 16px base; borders and shadows stay px. `exclude` leaves Figma collections out of the generated files, and tokens that pointed to them get their values. `tokens.json` keeps every collection.
+
+`"dtcg": "2025.10"` writes `tokens.dtcg.json` in the stable [DTCG 2025.10 format](https://www.designtokens.org/tr/2025.10/format/), which tools such as Style Dictionary read directly. `.`, `{`, and `}` in names become `_`. The format has no place for italics or text case, and an automatic line height becomes 1.2. The default, `legacy`, writes colors as strings.
 
 Find values written by hand that a token already holds. `scan` compares colors by value and lengths by value and CSS property, lists every token that fits, and changes nothing:
 
