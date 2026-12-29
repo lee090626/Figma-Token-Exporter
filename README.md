@@ -46,13 +46,21 @@ Phase 1 export:
 
 ## 설치와 실행
 
+Plugin에서 "토큰 복사"를 누르고, 프로젝트 루트에서 실행합니다. 설치는 따로 하지 않아도 됩니다.
+
 ```bash
-npm install -D figma-token
-npx figma-token init --ci   # 설정 파일과 GitHub Actions 검사 만들기 (처음 한 번)
-npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
+npx --yes figma-token@2 paste --ci
 ```
 
-`init`은 `package.json`을 보고 Tailwind, Sass, CSS-in-JS에 맞는 파일을 고릅니다. `paste`는 바뀐 토큰을 보여 주고 `tokens.json`을 저장한 뒤 코드 파일을 만듭니다. `--dry-run`을 붙이면 보여 주기만 합니다.
+`--ci`는 처음 한 번만 필요합니다. `package.json`을 보고 Tailwind, Sass, CSS-in-JS에 맞는 설정 파일을 만들고, GitHub Actions 검사를 더하고, 메인 CSS 파일에 import 한 줄을 넣습니다. 이미 있는 설정과 workflow는 그대로 두고, 넣을 CSS 파일이 확실하지 않으면 넣을 줄만 알려 줍니다. 검사가 필요 없으면 `--init`을 쓰세요. 파일만 만들려면 `npx figma-token init --ci`를 실행합니다.
+
+그 뒤에는 이것을 켜 두면 Plugin에서 "토큰 복사"를 누를 때마다 코드가 바뀝니다. 클립보드에 토큰이 아닌 것이 있으면 무시합니다.
+
+```bash
+npx figma-token@2 paste --watch
+```
+
+켜 두지 않고 `npx figma-token paste`를 그때그때 실행해도 됩니다. `paste`는 바뀐 토큰을 보여 주고 `tokens.json`을 저장한 뒤 코드 파일을 만듭니다. `--dry-run`을 붙이면 보여 주기만 합니다.
 
 토큰이 지워졌으면 아직 그 토큰을 쓰는 코드도 알려 줍니다. CSS 변수, SCSS 변수, Tailwind 클래스, `theme.ts` 경로를 찾고, 종료 코드는 바꾸지 않습니다. `` `bg-${name}` ``처럼 실행 중에 만드는 이름은 찾지 못합니다.
 
@@ -155,10 +163,10 @@ Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 
 ## 2.0으로 올릴 때
 
 ```bash
-npx figma-token@2 migrate --dry-run   # 바뀔 내용 보기
-npx figma-token@2 migrate
-npx figma-token@2                       # 다시 생성하고 커밋
+npx figma-token@2 migrate --generate   # 고치고 다시 생성. 결과를 확인하고 커밋
 ```
+
+먼저 바뀔 내용만 보려면 `--dry-run`을 붙입니다. 손으로 고칠 것이 남았거나 출력 폴더를 알 수 없으면 다시 생성하지 않고 할 일을 알려 줍니다.
 
 `migrate`가 설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고치고, 옮길 수 없는 명령은 알려 줍니다. CSS, Tailwind, SCSS, `theme.ts`는 달라지지 않습니다.
 
@@ -202,6 +210,7 @@ npx figma-token --check --out ./src/tokens
 `FIGMA_TOKEN`, `FIGMA_FILE_KEY`를 셸 환경변수로 설정하거나 `--figma-token`, `--file-key` 옵션으로 넘깁니다. CLI는 `.env` 파일을 읽지 않습니다. CLI 옵션은 환경변수보다 우선합니다.
 
 ```bash
+npx figma-token sync --ci       # 처음 한 번: 설정 파일과 GitHub Actions 검사까지 만들기
 npx figma-token sync            # tokens.json과 설정한 파일을 갱신
 npx figma-token sync --check    # Figma와 다르면 종료 코드 1
 npx figma-token sync --dry-run
@@ -216,6 +225,8 @@ npx figma-token sync --dry-run
 ```bash
 npx figma-token sync --check
 ```
+
+`npx figma-token sync --ci`가 아래와 같은 workflow를 만들고, `FIGMA_TOKEN`과 `FIGMA_FILE_KEY`를 저장소 Secrets에 넣는 명령을 알려 줍니다.
 
 ```yaml
 # .github/workflows/figma-token.yml

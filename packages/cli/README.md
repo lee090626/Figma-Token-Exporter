@@ -2,20 +2,25 @@
 
 `figma-token` applies a Figma Plugin `tokens.json` export to a project directory.
 
-## Install
+## Set Up
+
+Press the copy button in the Plugin, then run this in your project root. Nothing has to be installed first.
 
 ```bash
-npm install -D figma-token
+npx --yes figma-token@2 paste --ci
 ```
 
-## Set Up Once, Then Paste
+`--ci` is for the first run. It reads `package.json`, writes a `figma-token.config.json` with files for Tailwind, Sass, or CSS-in-JS, adds a GitHub Actions check, and adds one import line to your main CSS file. An existing config or workflow stays as it is, and when the CSS file is not certain, it only prints the line. Use `--init` to leave out the check, or `npx figma-token init --ci` to only create the files.
+
+## Update
+
+Keep this running, and each press of the copy button updates your code. It ignores a clipboard without tokens.
 
 ```bash
-npx figma-token init --ci   # writes figma-token.config.json and a GitHub Actions check
-npx figma-token paste       # after pressing the copy button in the Plugin
+npx figma-token@2 paste --watch
 ```
 
-`init` reads `package.json` and picks files for Tailwind, Sass, or CSS-in-JS. `paste` lists the changed tokens, saves `tokens.json`, and generates the files. Add `--dry-run` to only see the changes.
+Or run `npx figma-token paste` after each copy. `paste` lists the changed tokens, saves `tokens.json`, and generates the files. Add `--dry-run` to only see the changes.
 
 When tokens were removed, `paste` also lists the code that still uses them: CSS variables, SCSS variables, Tailwind classes, and `theme.ts` paths. This never changes the exit code. Files ignored by Git are skipped, and names built at runtime, such as `` `bg-${name}` ``, are not found.
 
@@ -125,10 +130,10 @@ In Sass, use `@include typography($typography-body)`. A style whose bound variab
 ## Upgrading To 2.0
 
 ```bash
-npx figma-token@2 migrate --dry-run
-npx figma-token@2 migrate
-npx figma-token@2   # generate again, then commit
+npx figma-token@2 migrate --generate   # then review and commit
 ```
+
+Add `--dry-run` to only see the changes. When something is left to change by hand, or the output folder is not known, it does not generate and says what to do.
 
 `migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows, and lists what it cannot move. CSS, Tailwind, SCSS, and `theme.ts` output stays the same.
 
@@ -147,7 +152,7 @@ Regenerate the files once; `--check` fails until you do. Tailwind font sizes mov
 
 ## Advanced Sync
 
-`sync` reads variables from the Figma REST API, which needs an Enterprise plan. With a `figma-token.config.json` it updates `tokens.json` and the configured files, and keeps the styles already in `tokens.json`. Pass the credentials as `FIGMA_TOKEN` and `FIGMA_FILE_KEY`, or with `--figma-token` and `--file-key`; `--check` and `--dry-run` work as usual.
+`sync` reads variables from the Figma REST API, which needs an Enterprise plan. With a `figma-token.config.json` it updates `tokens.json` and the configured files, and keeps the styles already in `tokens.json`. Pass the credentials as `FIGMA_TOKEN` and `FIGMA_FILE_KEY`, or with `--figma-token` and `--file-key`; `--check` and `--dry-run` work as usual. For the first run, `npx figma-token sync --ci` also writes the config and a workflow that runs `sync --check`, and prints the command that adds the two repository secrets.
 
 ## Compatibility
 

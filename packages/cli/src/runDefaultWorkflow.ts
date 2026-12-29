@@ -1,12 +1,6 @@
 import { relative, resolve } from "node:path";
 import { readConfig } from "./config.js";
-import {
-  checkTokenFiles,
-  defaultInputFile,
-  defaultOutputDirectory,
-  exportTokenFiles,
-  parseFileNames
-} from "./exportTokens.js";
+import { checkTokenFiles, defaultInputFile, defaultOutputDirectory, exportTokenFiles, parseFileNames } from "./exportTokens.js";
 
 export interface DefaultWorkflowOptions {
   out?: string;
@@ -17,41 +11,36 @@ export interface DefaultWorkflowOptions {
 }
 
 export function defaultInputError(error: unknown, inputPath: string, cwd: string): never {
-  const path = relative(cwd, inputPath);
-  if (error instanceof Error && error.message.startsWith("Input file not found:")) {
-    throw new Error(`Expected token file: ./${path}\nProvide another file with: figma-token <input>\nOr copy tokens in the Figma Plugin and run: figma-token paste`);
-  }
-  throw error;
+  if (!(error instanceof Error && error.message.startsWith("Input file not found:"))) throw error;
+  throw new Error(`Expected token file: ./${relative(cwd, inputPath)}\nProvide another file with: figma-token <input>\nOr copy tokens in the Figma Plugin and run: figma-token paste`);
 }
 
 export type Settings = Awaited<ReturnType<typeof resolveSettings>>;
 
 /** Options from the command line win over figma-token.config.json, which wins over the defaults. */
-export async function resolveSettings(input: string | undefined, options: DefaultWorkflowOptions, cwd: string) {
-  const config = await readConfig(cwd);
+export async function resolveSettings(cwd: string, input?: string, options: DefaultWorkflowOptions = {}) {
+  const { input: configInput, out, files, ...config } = await readConfig(cwd);
   return {
-    input: resolve(cwd, input ?? config.input ?? defaultInputFile(cwd)),
-    output: resolve(cwd, options.out ?? config.out ?? defaultOutputDirectory(cwd)),
+    ...config,
+    input: resolve(cwd, input ?? configInput ?? defaultInputFile(cwd)),
+    output: resolve(cwd, options.out ?? out ?? defaultOutputDirectory(cwd)),
     modeSelector: options.modeSelector ?? config.modeSelector,
-    unit: config.unit,
-    dtcg: config.dtcg,
-    exclude: config.exclude,
-    only: options.only === undefined ? config.files : parseFileNames(options.only)
+    only: options.only === undefined ? files : parseFileNames(options.only)
   };
 }
 
+export function rejectCheckWithDryRun({ check, dryRun }: DefaultWorkflowOptions): void {
+  if (check && dryRun) throw new Error("--check and --dry-run cannot be used together.");
+}
+
 export async function runDefaultWorkflow(input: string | undefined, options: DefaultWorkflowOptions, cwd = process.cwd()): Promise<0 | 1 | undefined> {
-  if (options.check && options.dryRun) {
-    throw new Error("--check and --dry-run cannot be used together.");
-  }
-
-  const settings = await resolveSettings(input, options, cwd);
-
+  rejectCheckWithDryRun(options);
+  const settings = await resolveSettings(cwd, input, options);
   try {
     if (options.check) return await checkTokenFiles(settings);
     await exportTokenFiles({ ...settings, dryRun: options.dryRun });
   } catch (error) {
-    if (!input) return defaultInputError(error, settings.input, cwd);
-    throw error;
+    if (input) throw error;
+    defaultInputError(error, settings.input, cwd);
   }
 }

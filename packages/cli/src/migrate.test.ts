@@ -60,6 +60,22 @@ describe("migrate", () => {
     expect(await read(".github/workflows/a.yml")).toContain("figma-token@2.0.0-beta.1 --check");
   });
 
+  it("generates the files again with --generate, but not when it cannot know how", async () => {
+    await write("figma-token.config.json", { out: "tokens", files: ["variables.css"] });
+    await write("tokens.json", [token("spacing/md", 8)]);
+    await write(".github/workflows/a.yml", "- run: npx figma-token@1 --check\n");
+    expect(await run({ generate: true, dryRun: true }, "2.0.0")).toContain("Would generate the files again.");
+    await expect(access(join(cwd, "tokens"))).rejects.toThrow();
+    expect(await run({ generate: true }, "2.0.0")).toContain("Commit the result.");
+    expect(await read("tokens/variables.css")).toContain("--spacing-md: 8px");
+
+    // The folder is only in the project's own command.
+    await write("figma-token.config.json", {});
+    await write("package.json", { scripts: { tokens: "figma-token --out src/tokens" } });
+    expect(await run({ generate: true }, "2.0.0")).toContain("Not generated, because this project passes its own options");
+    await expect(access(join(cwd, "figma-token-output"))).rejects.toThrow();
+  });
+
   it("moves sync options into the config", async () => {
     await write("package.json", '{\n  "scripts": { "tokens": "figma-token sync --output ./design/tokens.json && figma-token sync --format variables-css --output ./src/variables.css --mode-selector \'.{mode}\'" }\n}\n');
     await write(".github/workflows/a.yml", `- run: npx figma-token@1.0.0 sync --check --format=variables-css --output src/variables.css --mode-selector '.{mode}'\n  env: {}\n`);

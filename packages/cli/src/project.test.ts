@@ -172,6 +172,89 @@ describe("paste", () => {
   });
 });
 
+describe("paste --init, --ci, and --watch", () => {
+  const copied = (value: number) => JSON.stringify([token("spacing/md", value)]);
+  const read = (name: string) => readFile(join(cwd, name), "utf8");
+  const exists = (name: string) => read(name).then(() => true, () => false);
+
+  it("sets the project up, generates the files, and imports the CSS once", async () => {
+    await write("package.json", { devDependencies: { tailwindcss: "4" } });
+    await mkdir(join(cwd, "src"));
+    await write("src/app.css", '@import "tailwindcss" prefix(tw);\r\n\r\na {}\r\n');
+    const logs: string[] = [];
+    const run = (value: number) => paste({ ci: true, version: "2.1.0", cwd }, async () => copied(value), (line) => logs.push(line));
+    await run(8);
+    expect(await read("src/app.css")).toBe('@import "tailwindcss" prefix(tw);\r\n@import "./tokens/tailwind.css";\r\n\r\na {}\r\n');
+    expect(await read("src/tokens/tailwind.css")).toContain("--spacing-md: 8px");
+    expect(await read(".github/workflows/figma-token.yml")).toContain("figma-token@2 --check");
+    expect(logs.at(-1)).toBe('Added to src/app.css: @import "./tokens/tailwind.css";');
+    await expect(runDefaultWorkflow(undefined, { check: true }, cwd)).resolves.toBe(0);
+
+    // The project decided to import it elsewhere.
+    await write("src/app.css", '@import "tailwindcss";\n');
+    await run(10);
+    expect(await read("src/app.css")).toBe('@import "tailwindcss";\n');
+  });
+
+  it("only tells where to import the CSS when the place is not certain", async () => {
+    for (const [index, text] of ['/*\n@import "tailwindcss";\n*/', '@import "tailwindcss"', '@import "tailwindcss";\n\uFFFD'].entries()) {
+      const folder = join(cwd, String(index));
+      await mkdir(folder);
+      await write(`${index}/package.json`, { devDependencies: { tailwindcss: "4" } });
+      await write(`${index}/app.css`, text);
+      const logs: string[] = [];
+      await paste({ init: true, cwd: folder }, async () => copied(8), (line) => logs.push(line));
+      expect(await read(`${index}/app.css`)).toBe(text);
+      expect(logs.at(-1)).toContain("Add this line to app.css");
+    }
+  });
+
+  it("leaves two possible CSS files alone", async () => {
+    await mkdir(join(cwd, "a"));
+    await write("index.css", "a {}");
+    await write("a/main.css", "b {}");
+    await paste({ init: true, cwd }, async () => copied(8), silent);
+    expect([await read("index.css"), await read("a/main.css")]).toEqual(["a {}", "b {}"]);
+  });
+
+  it("writes nothing when the clipboard is wrong or with --dry-run", async () => {
+    await expect(paste({ ci: true, cwd }, async () => "hello", silent)).rejects.toThrow("does not hold tokens");
+    await expect(paste({ ci: true, dryRun: true, cwd }, async () => copied(8), silent)).rejects.toThrow("cannot be used with");
+    expect(await readdir(cwd)).toEqual([]);
+  });
+
+  it("does not set the project up unless asked", async () => {
+    await paste({ cwd }, async () => copied(8), silent);
+    expect(await exists("figma-token.config.json")).toBe(false);
+    expect((await readdir(cwd)).sort()).toEqual(["figma-token-output", "tokens.json"]);
+  });
+
+  it("saves the same copy once the project is fixed", async () => {
+    await write("tokens.json", { other: 1 });
+    const logs: string[] = [];
+    let turn = 0;
+    const wait = async () => {
+      if (++turn === 3) await rm(join(cwd, "tokens.json"));
+      if (turn === 6) throw new Error("stop");
+    };
+    await expect(paste({ ci: true, watch: true, cwd }, async () => copied(8), (line) => logs.push(line), wait)).rejects.toThrow("stop");
+    expect(logs.filter((line) => line.startsWith("Error:"))).toHaveLength(1);
+    expect(logs.filter((line) => line === "Saved tokens.json")).toHaveLength(1);
+  });
+
+  it("saves every new copy while watching, and ignores everything else", async () => {
+    const clipboard = ["npx --yes figma-token@2 paste", undefined, copied(8), copied(8), "[]", JSON.stringify([token("spacing/a b", 1), token("spacing/a-b", 2)]), copied(10)];
+    const logs: string[] = [];
+    let turn = 0;
+    const wait = async () => { if (++turn === clipboard.length) throw new Error("stop"); };
+    await expect(paste({ init: true, watch: true, cwd }, async () => clipboard[turn], (line) => logs.push(line), wait)).rejects.toThrow("stop");
+    expect(logs.filter((line) => line === "Saved tokens.json")).toHaveLength(2);
+    expect(logs.filter((line) => line.startsWith("Created"))).toHaveLength(1);
+    expect(logs.filter((line) => line.startsWith("Error:"))).toHaveLength(1);
+    expect(await read("tokens/variables.css")).toContain("--spacing-md: 10px");
+  });
+});
+
 describe("scan", () => {
   const color = (name: string, r: number, a = 1) => ({ name, path: name.split("/"), type: "color", value: { r, g: 0, b: 0, a } });
   const run = async () => {

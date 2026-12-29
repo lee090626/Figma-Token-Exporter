@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DtcgFormat, LengthUnit } from "@lee090626/core";
 import { parseFileNames, type TokenFileName } from "./exportTokens.js";
+import { readText } from "./files.js";
 
 export const configFileName = "figma-token.config.json";
 
@@ -19,52 +19,37 @@ export interface Config {
   exclude?: string[];
 }
 
-const stringKeys = ["input", "out", "modeSelector"] as const;
-const units: readonly LengthUnit[] = ["px", "rem"];
-const dtcgFormats: readonly DtcgFormat[] = ["2025.10", "legacy"];
-const optionNames = [...stringKeys, "files", "unit", "dtcg", "exclude"];
-
-function parseChoice<T extends string>(key: string, value: unknown, choices: readonly T[]): T | undefined {
-  if (value === undefined) return undefined;
-  const choice = choices.find((name) => name === value);
-  if (!choice) throw new Error(`"${key}" in ${configFileName} must be ${choices.map((name) => `"${name}"`).join(" or ")}`);
-  return choice;
-}
+const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isFilledText = (value: unknown) => typeof value === "string" && value !== "";
+const oneOf = (...choices: string[]) => ({ accepts: (value: unknown) => choices.includes(value as string), expected: choices.map((name) => `"${name}"`).join(" or ") });
+const text = { accepts: isFilledText, expected: "a non-empty string" };
+const rules: Record<keyof Config, { accepts: (value: unknown) => boolean; expected: string }> = {
+  input: text,
+  out: text,
+  modeSelector: text,
+  files: { accepts: isTextList, expected: "a list of file names" },
+  unit: oneOf("px", "rem"),
+  dtcg: oneOf("2025.10", "legacy"),
+  exclude: { accepts: isTextList, expected: "a list of collection names" }
+};
 
 /** Returns an empty config when the file does not exist. */
 export async function readConfig(cwd: string): Promise<Config> {
-  let text: string;
-  try {
-    text = await readFile(join(cwd, configFileName), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(`Cannot read ${configFileName}`);
-  }
+  const json = await readText(join(cwd, configFileName), `Cannot read ${configFileName}`);
+  if (json === undefined) return {};
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(json);
   } catch {
     throw new Error(`Invalid JSON: ${configFileName}`);
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${configFileName} must hold an object`);
 
-  const { $schema: _, files, unit, dtcg, exclude, ...rest } = raw as Record<string, unknown>;
-  const config: Config = {};
-  for (const [key, value] of Object.entries(rest)) {
-    const known = stringKeys.find((name) => name === key);
-    if (!known) throw new Error(`Unknown option in ${configFileName}: ${key}. Choose from ${optionNames.join(", ")}`);
-    if (typeof value !== "string" || !value) throw new Error(`"${key}" in ${configFileName} must be a non-empty string`);
-    config[known] = value;
+  const { $schema: _, ...config } = raw as Config & { $schema?: unknown };
+  const unknown = Object.keys(config).find((key) => !Object.hasOwn(rules, key));
+  if (unknown !== undefined) throw new Error(`Unknown option in ${configFileName}: ${unknown}. Choose from ${Object.keys(rules).join(", ")}`);
+  for (const [key, { accepts, expected }] of Object.entries(rules)) {
+    if (Object.hasOwn(config, key) && !accepts(config[key as keyof Config])) throw new Error(`"${key}" in ${configFileName} must be ${expected}`);
   }
-  if (files !== undefined) {
-    if (!Array.isArray(files) || !files.every((name) => typeof name === "string")) throw new Error(`"files" in ${configFileName} must be a list of file names`);
-    config.files = parseFileNames(files.join(","));
-  }
-  config.unit = parseChoice("unit", unit, units);
-  config.dtcg = parseChoice("dtcg", dtcg, dtcgFormats);
-  if (exclude !== undefined) {
-    if (!Array.isArray(exclude) || !exclude.every((name) => typeof name === "string")) throw new Error(`"exclude" in ${configFileName} must be a list of collection names`);
-    config.exclude = exclude;
-  }
-  return config;
+  return config.files ? { ...config, files: parseFileNames(config.files.join(",")) } : config;
 }
