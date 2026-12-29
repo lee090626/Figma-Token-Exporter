@@ -397,6 +397,14 @@
       <header class="topbar"><h1>패치내역</h1></header>
       <div class="body">
         <article class="patch">
+          <h2>v2.0.0 <span class="muted">2026.12.29</span></h2>
+          <ul>
+            <li>CLI를 쓴다면 토큰을 복사하기 전에 figma-token을 2.0으로 올려 주세요. 1.5보다 낮으면 새 tokens.json을 읽지 못해요.</li>
+            <li>tokens.dtcg.json이 DTCG 2025.10 표준 형식으로 바뀌었어요.</li>
+            <li>CSS, Tailwind, SCSS, theme.ts는 그대로예요.</li>
+          </ul>
+        </article>
+        <article class="patch">
           <h2>v1.2.0 <span class="muted">2026.12.29</span></h2>
           <ul>
             <li>모바일처럼 스타일 값과 상관없는 모드를 켜면 다크 값이 기본값으로 돌아가던 문제를 고쳤어요.</li>
@@ -603,6 +611,9 @@
       "라이트·다크 화면의 색감을 딸기우유 톤으로 바꿨어요.": "New strawberry milk colors in light and dark.",
       "선택 분석에서 분석 중인지, 분석할 수 없는 항목인지 알려줘요.": "Selection tells you when it is working and when an item cannot be read.",
       "다운로드할 때 기준 저장 실패 알림이 뜨던 문제를 고쳤어요.": "Fixed a wrong baseline error when downloading.",
+      "CLI를 쓴다면 토큰을 복사하기 전에 figma-token을 2.0으로 올려 주세요. 1.5보다 낮으면 새 tokens.json을 읽지 못해요.": "Using the CLI? Update figma-token to 2.0 before copying tokens. Versions before 1.5 cannot read the new tokens.json.",
+      "tokens.dtcg.json이 DTCG 2025.10 표준 형식으로 바뀌었어요.": "tokens.dtcg.json now uses the DTCG 2025.10 standard format.",
+      "CSS, Tailwind, SCSS, theme.ts는 그대로예요.": "CSS, Tailwind, SCSS, and theme.ts stay the same.",
       "모바일처럼 스타일 값과 상관없는 모드를 켜면 다크 값이 기본값으로 돌아가던 문제를 고쳤어요.": "Fixed dark values going back to the default when an unrelated mode, such as mobile, was also on.",
       "figma-token 1.2.0부터 rem으로 내보내거나, 필요 없는 컬렉션을 뺄 수 있어요.": "figma-token 1.2.0 can write rem and leave out collections you do not need.",
       "그림자와 글자 스타일이 라이트·다크와 데스크톱·모바일 변수를 함께 쓸 때, 두 모드를 같이 켜도 맞는 값이 나와요.": "Shadow and text styles that use both light/dark and desktop/mobile variables now get the right value when both modes are on.",

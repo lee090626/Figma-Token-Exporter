@@ -125,15 +125,15 @@ In Sass, use `@include typography($typography-body)`. A style whose bound variab
 ## Upgrading To 2.0
 
 ```bash
-npx figma-token@next migrate --dry-run
-npx figma-token@next migrate
-npx figma-token@next   # generate again, then commit
+npx figma-token@2 migrate --dry-run
+npx figma-token@2 migrate
+npx figma-token@2   # generate again, then commit
 ```
 
 `migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows, and lists what it cannot move. CSS, Tailwind, SCSS, and `theme.ts` output stays the same.
 
 - `tokens.dtcg.json` uses DTCG 2025.10. `"dtcg": "legacy"` keeps the old format.
-- `tokens.json` is `{ "version": 2, "tokens": [...] }`. The CLI reads both forms; versions before 1.5 read only the old one.
+- `tokens.json` is `{ "version": 2, "tokens": [...] }`. The CLI reads both forms; versions before 1.5 read only the old one, so update the CLI before copying tokens from Plugin 2.0.
 - `sync` uses `figma-token.config.json` and has no `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, or `--mode-selector`.
 - Node.js 22 or later is required.
 

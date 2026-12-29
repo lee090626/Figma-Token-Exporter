@@ -154,18 +154,16 @@ Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 
 
 ## 2.0으로 올릴 때
 
-지금은 시험 버전입니다. 정식 버전은 1.x입니다.
-
 ```bash
-npx figma-token@next migrate --dry-run   # 바뀔 내용 보기
-npx figma-token@next migrate
-npx figma-token@next                       # 다시 생성하고 커밋
+npx figma-token@2 migrate --dry-run   # 바뀔 내용 보기
+npx figma-token@2 migrate
+npx figma-token@2                       # 다시 생성하고 커밋
 ```
 
 `migrate`가 설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고치고, 옮길 수 없는 명령은 알려 줍니다. CSS, Tailwind, SCSS, `theme.ts`는 달라지지 않습니다.
 
 - `tokens.dtcg.json`이 DTCG 2025.10 형식이 됩니다. `"dtcg": "legacy"`면 전과 같습니다.
-- `tokens.json`이 `{ "version": 2, "tokens": [...] }`가 됩니다. CLI는 둘 다 읽지만 1.5보다 낮은 CLI는 새 형식을 읽지 못합니다.
+- `tokens.json`이 `{ "version": 2, "tokens": [...] }`가 됩니다. CLI는 둘 다 읽지만 1.5보다 낮은 CLI는 새 형식을 읽지 못합니다. Plugin 2.0에서 토큰을 복사하기 전에 CLI를 먼저 올리세요.
 - `sync`는 `figma-token.config.json`을 쓰고, `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, `--mode-selector`는 없어졌습니다.
 - Node.js 22 이상이 필요합니다.
 
