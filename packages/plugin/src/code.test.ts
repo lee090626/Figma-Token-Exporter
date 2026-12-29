@@ -112,6 +112,8 @@ it("resolves aliases into a library, and restores a baseline larger than one plu
   Object.assign(figma.root, { getPluginData: (key: string) => data.get(key) ?? "", setPluginData: (key: string, value: string) => data.set(key, value) });
   const refresh = async (requestId: number) => {
     figma.ui.onmessage({ type: "refresh", requestId });
+    // The page scan comes last. Leaving it running would outlive the stubbed figma global.
+    await vi.waitFor(() => expect(posts.some((post) => post.type === "page-components" && post.requestId === requestId)).toBe(true));
     return vi.waitFor(() => {
       const post = posts.find((candidate) => candidate.type === "exports" && candidate.requestId === requestId);
       if (!post) throw new Error("no exports yet");
