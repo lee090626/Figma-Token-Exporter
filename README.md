@@ -159,6 +159,7 @@ Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 
 ```bash
 npx figma-token@next migrate --dry-run   # 바뀔 내용 보기
 npx figma-token@next migrate
+npx figma-token@next                       # 다시 생성하고 커밋
 ```
 
 `migrate`가 설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고치고, 옮길 수 없는 명령은 알려 줍니다. CSS, Tailwind, SCSS, `theme.ts`는 달라지지 않습니다.

@@ -127,6 +127,7 @@ In Sass, use `@include typography($typography-body)`. A style whose bound variab
 ```bash
 npx figma-token@next migrate --dry-run
 npx figma-token@next migrate
+npx figma-token@next   # generate again, then commit
 ```
 
 `migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows, and lists what it cannot move. CSS, Tailwind, SCSS, and `theme.ts` output stays the same.
