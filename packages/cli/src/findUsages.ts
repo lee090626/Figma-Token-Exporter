@@ -32,7 +32,8 @@ const sassFile = /^\.(scss|sass|vue|svelte|astro)$/;
 const word = /[\p{L}\p{M}\p{N}_-]+/gu;
 const key = "[\\p{L}_$][\\p{L}\\p{M}\\p{N}_$]*";
 const step = `(?:\\s*\\??\\.\\s*${key}|(?:\\?\\.)?\\[\\s*(?:"[^"\\n]*"|'[^'\\n]*')\\s*\\])`;
-const chain = new RegExp(`${key}${step}+`, "gu");
+// The lookbehind keeps long runs of letters, such as embedded data, from being tried at every position.
+const chain = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_$])${key}${step}+`, "gu");
 const destructuring = new RegExp(`\\{([^{}]*)\\}\\s*=\\s*(${key}${step}*)`, "gu");
 const keysOf = (text: string) => [...text.matchAll(new RegExp(`"([^"]*)"|'([^']*)'|(${key})`, "gu"))].map((match) => match[1] ?? match[2] ?? match[3]);
 
@@ -71,17 +72,21 @@ function utilityKeys(name: string): string[] {
   return result;
 }
 
+const maxThemeDepth = 20;
+
 /**
  * True when the keys from start lead to a removed token and not to one that still exists.
  * Code often renames a group with its plural, as in "const colors = theme.color", so that is read as the group.
  */
 function leadsToRemoved(keys: string[], removed: Set<string>, current: Set<string>, start: number): boolean {
-  if (/^(colors|spacings|shadows|sizes|fontSizes|fontWeights|lineHeights)$/.test(keys[start])) return leadsToRemoved([keys[start].slice(0, -1), ...keys.slice(start + 1)], removed, current, 0);
+  if (/^(colors|spacings|shadows|sizes|fontSizes|fontWeights|lineHeights)$/.test(keys[start])) return leadsToRemoved([...keys.slice(0, start), keys[start].slice(0, -1), ...keys.slice(start + 1)], removed, current, start);
   let found = false;
-  for (let end = start + 1; end <= keys.length; end++) {
+  const last = Math.min(keys.length, start + maxThemeDepth);
+  for (let end = start + 1; end <= last; end++) {
     const path = keys.slice(start, end).join("\0");
     if (current.has(path)) return false;
-    found ||= removed.has(path);
+    // A single key, such as "title", names many other things, so it counts only below the theme.
+    found ||= removed.has(path) && (end - start > 1 || keys.slice(0, start).some((name) => /theme/i.test(name)));
   }
   return found;
 }
