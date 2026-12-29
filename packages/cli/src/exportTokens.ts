@@ -30,7 +30,7 @@ export interface ExportTokensOptions {
   modeSelector?: string;
   /** Unit for sizes, spacing, and text. "px" when absent. */
   unit?: LengthUnit;
-  /** Format of tokens.dtcg.json. "legacy" when absent. */
+  /** Format of tokens.dtcg.json. "2025.10" when absent. */
   dtcg?: DtcgFormat;
   /** Collections to leave out of the generated files. */
   exclude?: string[];

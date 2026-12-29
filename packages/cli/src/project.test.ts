@@ -46,7 +46,7 @@ describe("config file", () => {
     await write("tokens.json", [{ ...token("spacing/base", 8), collection: "Base" }, { ...token("spacing/md", 8), alias: "spacing/base", collection: "Space" }]);
     await runDefaultWorkflow(undefined, {}, cwd);
     expect(await readFile(join(cwd, "variables.css"), "utf8")).toBe(":root {\n  --spacing-md: 0.5rem;\n}\n");
-    expect(JSON.parse(await readFile(join(cwd, "tokens.json"), "utf8"))).toHaveLength(2);
+    expect(JSON.parse(await readFile(join(cwd, "tokens.json"), "utf8"))).toMatchObject({ version: 2, tokens: [{}, {}] });
     await write("figma-token.config.json", { unit: "em" });
     await expect(readConfig(cwd)).rejects.toThrow('"unit" in figma-token.config.json must be "px" or "rem"');
     await write("figma-token.config.json", { exclude: "Base" });

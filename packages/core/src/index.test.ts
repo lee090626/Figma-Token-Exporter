@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   diffTokens,
   isDesignTokenArray,
+  readVersionedTokens,
   normalizeFigmaVariables,
   renderCssVariables,
   renderDtcgJson,
@@ -448,7 +449,7 @@ describe("core", () => {
       "tokens.dtcg.json": renderDtcgJson(numericNames)
     };
 
-    expect(JSON.parse(files["tokens.json"])).toEqual(numericNames);
+    expect(readVersionedTokens(JSON.parse(files["tokens.json"]))).toEqual(numericNames);
     expect(files["theme.ts"]).toContain('"negative4": "-4px"');
     expect(files["theme.ts"]).toContain('"_4": "4px"');
     expect(files["theme.ts"]).toContain('"_0Dot5": "0.5px"');
@@ -510,7 +511,8 @@ describe("core", () => {
     expect(renderCssVariables(tokens)).toContain("--color-brand-secondary: #ff000080;");
     expect(renderScssVariables(tokens)).toContain("$color-brand-secondary: #ff000080;");
     expect(renderTailwindTheme(tokens)).toContain("--color-brand-secondary: #ff000080;");
-    expect(renderDtcgJson(tokens)).toContain('"$value": "#ff000080"');
+    expect(renderDtcgJson(tokens)).toContain('"hex": "#ff0000"');
+    expect(renderDtcgJson(tokens, { dtcg: "legacy" })).toContain('"$value": "#ff000080"');
   });
 
   it("renders numeric token types with correct units, names, and DTCG values", () => {
@@ -543,7 +545,7 @@ describe("core", () => {
     expect(dtcg.fontSize.body).toEqual({ $type: "dimension", $value: { value: 16, unit: "px" } });
     expect(dtcg.opacity.disabled).toEqual({ $type: "number", $value: 0.5 });
 
-    expect(JSON.parse(files["tokens.json"])).toContainEqual(expect.objectContaining({
+    expect(readVersionedTokens(JSON.parse(files["tokens.json"]))).toContainEqual(expect.objectContaining({
       name: "ExtraLarge - 28", path: ["radius", "ExtraLarge - 28"], type: "radius", value: 28
     }));
     expect(files["theme.ts"]).toContain('"extraLarge28": "28px"');
@@ -707,7 +709,7 @@ describe("modes and aliases", () => {
     expect(themed.find(({ name }) => name === "color/bg")).toMatchObject({
       value: { r: 255 }, alias: "color/white", mode: "Light", modes: [{ name: "Dark", value: { r: 0 }, alias: "color/black" }]
     });
-    expect(isDesignTokenArray(JSON.parse(renderTokensJson(themed)))).toBe(true);
+    expect(readVersionedTokens(JSON.parse(renderTokensJson(themed)))).toEqual(themed);
     expect(isDesignTokenArray([{ ...themed[0], modes: [{ name: "Dark", value: "#000" }] }])).toBe(false);
   });
 
