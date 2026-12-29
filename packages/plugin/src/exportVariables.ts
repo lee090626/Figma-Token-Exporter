@@ -9,7 +9,9 @@ import {
   renderTokensJson,
   tokenTypes,
   type DesignToken,
-  type TokenType
+  type FigmaStyle,
+  type TokenType,
+  type UnsupportedReason
 } from "@lee090626/core";
 
 export interface PluginCollection {
@@ -31,34 +33,40 @@ export interface PluginVariable {
   valuesByMode: Record<string, unknown>;
 }
 
-const skippedMessage = (name: string, reason: "unclassified-float" | "unsupported-type", collection?: string) => {
+const skippedMessage = (name: string, reason: UnsupportedReason, collection?: string) => {
   const suffix = collection ? ` (collection: ${collection})` : "";
+  if (reason === "duplicate-style") return `duplicate style skipped: ${name}${suffix}`;
   return reason === "unclassified-float" ? `unclassified FLOAT variable skipped: ${name}${suffix}` : `unsupported type skipped: ${name}${suffix}`;
 };
 const aliasSkippedMessage = (name: string, reason: "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch", collection?: string) => {
   const suffix = collection ? ` (collection: ${collection})` : "";
   return `alias ${reason.replace(/^alias-/, "").replace(/-/g, " ")} skipped: ${name}${suffix}`;
 };
-/** Ids that variables point to but the list does not contain, such as library variables. */
-export function missingAliasIds(variables: PluginVariable[]): string[] {
+/** Ids that variables and styles point to but the list does not contain, such as library variables. */
+export function missingAliasIds(variables: PluginVariable[], styles: FigmaStyle[] = []): string[] {
   const known = new Set(variables.map(({ id }) => id));
   const missing = new Set<string>();
-  for (const { valuesByMode } of variables) {
-    for (const value of Object.values(valuesByMode)) {
-      if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "VARIABLE_ALIAS") continue;
-      if ("id" in value && typeof value.id === "string" && !known.has(value.id)) missing.add(value.id);
+  const visit = (value: unknown): void => {
+    if (typeof value !== "object" || value === null) return;
+    if (!("type" in value) || value.type !== "VARIABLE_ALIAS") {
+      for (const child of Object.values(value)) visit(child);
+      return;
     }
-  }
+    if ("id" in value && typeof value.id === "string" && !known.has(value.id)) missing.add(value.id);
+  };
+  for (const { valuesByMode } of variables) visit(valuesByMode);
+  for (const { boundVariables, effects, paints } of styles) visit([boundVariables, effects, paints]);
   return [...missing];
 }
 
-export type SkipReason = "unclassified-float" | "unsupported-type" | "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
+export type SkipReason = UnsupportedReason | "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
 export interface SkippedVariable { name: string; reason: SkipReason; collection?: string }
 
-export function exportVariables(collections: PluginCollection[], variables: PluginVariable[], onWarning = console.warn, onSkip?: (skipped: SkippedVariable) => void): DesignToken[] {
+export function exportVariables(collections: PluginCollection[], variables: PluginVariable[], onWarning = console.warn, onSkip?: (skipped: SkippedVariable) => void, styles: FigmaStyle[] = []): DesignToken[] {
   return normalizeFigmaVariables({
     variableCollections: Object.fromEntries(collections.map((collection) => [collection.id, collection])),
-    variables: Object.fromEntries(variables.map((variable) => [variable.id, variable]))
+    variables: Object.fromEntries(variables.map((variable) => [variable.id, variable])),
+    styles
   }, {
     onUnsupported: (name, reason, collection) => {
       onSkip?.({ name, reason, collection });
@@ -72,13 +80,13 @@ export function exportVariables(collections: PluginCollection[], variables: Plug
 }
 
 // baseline: tokens from the last saved export; null when nothing was saved yet.
-export function createExports(collections: PluginCollection[], variables: PluginVariable[], baseline: DesignToken[] | null = null) {
+export function createExports(collections: PluginCollection[], variables: PluginVariable[], baseline: DesignToken[] | null = null, styles: FigmaStyle[] = []) {
   const warnings: string[] = [];
   const skipped: SkippedVariable[] = [];
   const tokens = exportVariables(collections, variables, (message) => {
     warnings.push(message);
     console.warn(message);
-  }, (item) => skipped.push(item));
+  }, (item) => skipped.push(item), styles);
 
   return {
     count: tokens.length,

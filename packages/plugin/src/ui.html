@@ -220,7 +220,7 @@
       </header>
       <div id="empty" class="state" hidden>
         <span class="blob sleepy" style="width: 56px; height: 50px" aria-hidden="true"></span>
-        <strong>이 파일에는 아직 Variables가 없어요</strong>
+        <strong>이 파일에는 아직 Variables와 Style이 없어요</strong>
         <p>Variables를 하나 만들고 <b>새로고침</b>을 누르면 바로 토큰으로 보여드려요.</p>
         <p style="font-size: 11px">왼쪽 레일 <b>변수</b> → <b>+ 새 변수</b> → 이름을 <code>color/primary</code>처럼</p>
       </div>
@@ -313,10 +313,10 @@
       <div class="body">
         <div id="checkEmpty" class="state" hidden>
           <span class="blob happy" style="width: 56px; height: 50px" aria-hidden="true"></span>
-          <strong>빠진 변수가 없어요</strong>
-          <p>모든 Variables가 토큰으로 내보내져요.</p>
+          <strong>빠진 항목이 없어요</strong>
+          <p>모든 Variables와 Style이 토큰으로 내보내져요.</p>
         </div>
-        <p id="checkIntro" class="muted">아래 변수는 토큰에서 빠졌어요. Figma에서 고치고 새로고침하면 포함돼요.</p>
+        <p id="checkIntro" class="muted">아래 변수와 스타일은 토큰에서 빠졌어요. Figma에서 고치고 새로고침하면 포함돼요.</p>
         <div id="checkGroups" style="display: flex; flex-direction: column; gap: 10px"></div>
       </div>
     </section>
@@ -396,6 +396,15 @@
       <header class="topbar"><h1>패치내역</h1></header>
       <div class="body">
         <article class="patch">
+          <h2>v0.6.0 <span class="muted">2026.12.29</span></h2>
+          <ul>
+            <li>Color style, Text style, Effect style의 그림자도 내보내요.</li>
+            <li>Tailwind에서 typography-body, shadow-card 같은 클래스로 바로 쓸 수 있어요.</li>
+            <li>스타일에 연결된 변수가 라이트·다크마다 다르면 그림자와 글자도 따라 바뀌어요.</li>
+            <li>CLI를 쓴다면 figma-token도 0.6.0으로 올려 주세요.</li>
+          </ul>
+        </article>
+        <article class="patch">
           <h2>v0.5.0 <span class="muted">2026.12.29</span></h2>
           <ul>
             <li>토큰을 복사하고 프로젝트에서 npx figma-token paste를 실행하면 끝나요. 파일을 받아 옮기지 않아도 돼요.</li>
@@ -463,9 +472,9 @@
     let progressTouched = false;
     let toastTimer;
     const progress = { step2: false, step3: false };
-    const tokenTypes = ["color", "spacing", "radius", "borderWidth", "size", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "opacity"];
-    const typeDots = { color: "#ff6b5a", spacing: "#6ba8ff", radius: "#ffc21a", borderWidth: "#3fd47f", size: "#a39c8e", fontFamily: "#c58cff", fontSize: "#c58cff", fontWeight: "#c58cff", lineHeight: "#c58cff", letterSpacing: "#c58cff", opacity: "#a39c8e" };
-    const typeGlyphs = { spacing: "↔", borderWidth: "─", size: "□", fontFamily: "Ag", fontSize: "Aa", fontWeight: "B", lineHeight: "↕", letterSpacing: "A↔", opacity: "%" };
+    const tokenTypes = ["color", "spacing", "radius", "borderWidth", "size", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "opacity", "typography", "shadow"];
+    const typeDots = { color: "#ff6b5a", spacing: "#6ba8ff", radius: "#ffc21a", borderWidth: "#3fd47f", size: "#a39c8e", fontFamily: "#c58cff", fontSize: "#c58cff", fontWeight: "#c58cff", lineHeight: "#c58cff", letterSpacing: "#c58cff", opacity: "#a39c8e", typography: "#c58cff", shadow: "#a39c8e" };
+    const typeGlyphs = { spacing: "↔", borderWidth: "─", size: "□", fontFamily: "Ag", fontSize: "Aa", fontWeight: "B", lineHeight: "↕", letterSpacing: "A↔", opacity: "%", typography: "T", shadow: "◪" };
     const blobShapes = ["50% 50% 44% 44% / 64% 64% 36% 36%", "48% 52% 44% 46% / 66% 62% 38% 34%", "52% 48% 46% 44% / 62% 66% 34% 38%", "50% 50% 42% 46% / 66% 64% 36% 34%"];
     const utf8Flag = 0x0800;
     const textEncoder = new TextEncoder();
@@ -744,6 +753,8 @@
     const skipReasons = {
       "unclassified-float": ["타입을 알 수 없는 숫자", "Figma 변수 설정에서 scope를 하나만 고르거나, 이름을 spacing/, radius/, size/, fontSize/, fontWeight/, lineHeight/, letterSpacing/, opacity/, borderWidth/로 시작하게 바꾸세요."],
       "unsupported-type": ["문자열·불리언 변수", "글꼴이라면 scope를 Font family로 고르거나 이름을 fontFamily/로 시작하게 바꾸세요. 나머지는 토큰으로 내보내지 않으니 그대로 두셔도 돼요."],
+      "unsupported-style": ["토큰으로 만들 수 없는 스타일", "단색 하나로 된 Color style, Text style, 그림자가 있는 Effect style만 내보내요. 그라디언트·이미지·블러는 그대로 두셔도 돼요."],
+      "duplicate-style": ["이름이 겹치는 스타일", "다른 토큰과 이름이 같아요. 스타일 이름을 바꾸세요."],
       "alias-target-missing": ["참조 대상을 찾을 수 없음", "참조하던 변수가 지워졌거나 이 파일에 없어요. 참조를 다시 연결하세요."],
       "alias-cycle": ["순환 참조", "서로를 참조하는 변수 중 하나를 직접 값으로 바꾸세요."],
       "alias-type-mismatch": ["타입이 다른 참조", "같은 타입의 변수를 참조하도록 바꾸세요."],
@@ -752,7 +763,7 @@
 
     function showSkippedVariables(skipped) {
       $("warning").hidden = !skipped.length;
-      $("skippedTitle").textContent = `변수 ${skipped.length}개가 빠졌어요`;
+      $("skippedTitle").textContent = `${skipped.length}개가 빠졌어요`;
       $("checkCount").textContent = skipped.length ? String(skipped.length) : "";
       $("checkTotal").textContent = skipped.length ? String(skipped.length) : "";
       $("checkEmpty").hidden = skipped.length > 0;
@@ -811,6 +822,8 @@
     }
 
     function formatValue({ type, value }) {
+      if (type === "typography") return `${value.fontFamily} ${value.fontWeight} ${value.fontSize}px/${value.lineHeight}`;
+      if (type === "shadow") return value.map((layer) => `${layer.inset ? "inset " : ""}${layer.x} ${layer.y} ${layer.blur} ${layer.spread} ${toHex(layer.color)}`).join(", ");
       return type === "color" && value ? toHex(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
     }
 

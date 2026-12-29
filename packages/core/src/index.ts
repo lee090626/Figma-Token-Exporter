@@ -1,16 +1,16 @@
+import {
+  colorBinding, isShadowValue, isTypographyValue, readStyleValue, styleCollections, stylePath, styleTokenTypes, typographyEntries,
+  type ColorValue, type FigmaStyle, type ReadField, type ShadowLayer, type TypographyValue
+} from "./styles.js";
+
+export type { ColorValue, FigmaStyle, ShadowLayer, TypographyValue } from "./styles.js";
+
 /** Every token type, in display order. */
-export const tokenTypes = ["color", "spacing", "radius", "borderWidth", "size", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "opacity"] as const;
+export const tokenTypes = ["color", "spacing", "radius", "borderWidth", "size", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "opacity", "typography", "shadow"] as const;
 export type TokenType = (typeof tokenTypes)[number];
 
-export interface ColorValue {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
-}
-
-/** Strings are used by fontFamily only. */
-export type TokenValue = number | string | ColorValue;
+/** Strings are used by fontFamily only; typography and shadow values come from Figma styles. */
+export type TokenValue = number | string | ColorValue | TypographyValue | ShadowLayer[];
 
 export interface TokenModeValue {
   name: string;
@@ -41,7 +41,7 @@ export interface TokenDiff {
   previous?: DesignToken;
 }
 
-type UnsupportedReason = "unclassified-float" | "unsupported-type";
+export type UnsupportedReason = "unclassified-float" | "unsupported-type" | "unsupported-style" | "duplicate-style";
 type AliasWarningReason = "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
 
 export interface NormalizeOptions {
@@ -67,6 +67,8 @@ const hasFamily = (value: string) => /[^\s,"']/.test(value);
 const isTokenValue = (type: unknown, value: unknown): boolean => {
   if (type === "color") return isColorValue(value);
   if (type === "fontFamily") return typeof value === "string" && hasFamily(value);
+  if (type === "typography") return isTypographyValue(value) && hasFamily(value.fontFamily);
+  if (type === "shadow") return isShadowValue(value, isColorValue);
   return isFiniteNumber(value);
 };
 
@@ -118,7 +120,8 @@ export function isDesignTokenArray(value: unknown): value is DesignToken[] {
 
 /** Lowercase without separators, so "Font Size", "font-size", and "fontSize" match. */
 const nameKey = (value = "") => value.toLowerCase().replace(/[-_\s]/g, "");
-const typeByName = new Map(tokenTypes.map((type) => [nameKey(type), type]));
+const styleOnlyTypes: TokenType[] = ["typography", "shadow"];
+const typeByName = new Map(tokenTypes.filter((type) => !styleOnlyTypes.includes(type)).map((type) => [nameKey(type), type]));
 
 // Font weights can also be strings: Figma binds style names such as "Semi Bold" to text.
 const canHoldType = (type: TokenType | undefined, resolvedType: unknown): TokenType | undefined => {
@@ -509,7 +512,110 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
     const token = normalizeVariable(variable, variables, collections, classified, options);
     if (token) result.push(token);
   }
-  return sortTokens(opacityToFraction(result));
+  const tokens = opacityToFraction(result);
+  if (Array.isArray(root.styles)) tokens.push(...normalizeStyles(root.styles as FigmaStyle[], tokens, variables, collections, classified, options));
+  return sortTokens(tokens);
+}
+
+/** Names in every output a token appears in, so a style never makes an export fail. */
+function nameRegistry(tokens: DesignToken[]) {
+  const names = new Set<string>();
+  const paths = new Set<string>();
+  const parents = new Set<string>();
+  const keysOf = (path: string[]) => [path.join("\0"), path.map(themeKey).join("\0\0")];
+  const parentsOf = (path: string[]) => path.slice(1).flatMap((_, index) => keysOf(path.slice(0, index + 1)));
+  // Some types write more than one variable, see renderCss and tailwindName.
+  const namesOf = (token: Pick<DesignToken, "type" | "path">) => {
+    const name = generateVariableName(token);
+    if (token.type === "typography") return [name, `${name}-letter-spacing`, `${name}-text-transform`];
+    return token.type === "shadow" ? [name, `${name}-value`] : [name];
+  };
+  const add = (token: Pick<DesignToken, "type" | "path">) => {
+    for (const name of namesOf(token)) names.add(name);
+    for (const key of keysOf(token.path)) paths.add(key);
+    for (const key of parentsOf(token.path)) parents.add(key);
+  };
+  for (const token of tokens) add(token);
+  const isFree = (token: Pick<DesignToken, "type" | "path">) =>
+    !namesOf(token).some((name) => names.has(name)) &&
+    !keysOf(token.path).some((key) => paths.has(key) || parents.has(key)) &&
+    !parentsOf(token.path).some((key) => paths.has(key));
+  return { add, isFree };
+}
+
+/** Color, text, and effect styles as tokens. Variables keep their names; a style with the same name gets another one. */
+function normalizeStyles(styles: FigmaStyle[], tokens: DesignToken[], variables: RecordValue, collections: RecordValue, classified: Classified, options: NormalizeOptions): DesignToken[] {
+  const { add, isFree } = nameRegistry(tokens);
+  const exported = new Set(tokens.map((token) => token.path.join("/")));
+  const result: DesignToken[] = [];
+  // Longer names first: "Blue/100" keeps its name and "Blue" becomes "blue/default".
+  const ordered = styles.map((style) => ({ style, path: stylePath(style) })).sort((a, b) => b.path.length - a.path.length || compareText(a.style.name, b.style.name));
+  for (const { style, path } of ordered) {
+    const type = styleTokenTypes[style.type];
+    const collection = styleCollections[style.type];
+    const candidates = [path, [...path, "default"], [type, "style", ...path.slice(1)], [type, "style", ...path.slice(1), "default"]];
+    const value = path.length > 1 ? readStyleValue(style, styleReader(variables, collections)) : undefined;
+    if (!isTokenValue(type, value)) {
+      options.onUnsupported?.(style.name, "unsupported-style", collection);
+      continue;
+    }
+    const freePath = candidates.find((candidate) => isFree({ type, path: candidate }));
+    if (!freePath) {
+      options.onUnsupported?.(style.name, "duplicate-style", collection);
+      continue;
+    }
+    add({ type, path: freePath });
+    const alias = aliasPath(colorBinding(style), variables, classified);
+    const reference = alias !== undefined && exported.has(alias) ? { alias } : styleModes(style, type, value as TokenValue, variables, collections);
+    result.push({ name: style.name, path: freePath, type, value: value as TokenValue, collection, ...reference, ...(style.description ? { description: style.description } : {}) });
+  }
+  return result;
+}
+
+const styleReader = (variables: RecordValue, collections: RecordValue, modeName?: string): ReadField => (binding, type, raw) => {
+  const target = isRecord(binding) && typeof binding.id === "string" ? variables[binding.id] : undefined;
+  if (isRecord(target)) {
+    const collection = collectionFor(target, collections);
+    const values = isRecord(target.valuesByMode) ? target.valuesByMode : {};
+    const modeId = pickModeId(collection, values, modeName === undefined ? undefined : modeIdNamed(collection, modeName));
+    const value = modeId ? normalizeValue(resolveValue(variables, collections, target, modeId, undefined, modeName), type) : undefined;
+    if (value !== undefined) return value;
+  }
+  return normalizeValue(raw, type);
+};
+
+/** Values of a style in every mode its variables can switch to. */
+function styleModes(style: FigmaStyle, type: TokenType, value: TokenValue, variables: RecordValue, collections: RecordValue): Pick<DesignToken, "mode" | "modes"> {
+  let defaultMode: string | undefined;
+  const names = new Map<string, string>();
+  const seen = new Set<unknown>();
+  const visit = (item: unknown): void => {
+    if (Array.isArray(item)) { for (const child of item) visit(child); return; }
+    if (!isRecord(item)) return;
+    if (item.type !== "VARIABLE_ALIAS") { for (const child of Object.values(item)) visit(child); return; }
+    const target = variables[item.id as string];
+    if (!isRecord(target) || seen.has(target)) return;
+    seen.add(target);
+    const collection = collectionFor(target, collections);
+    const values = isRecord(target.valuesByMode) ? target.valuesByMode : {};
+    const modes = collectionModes(collection).filter((mode) => typeof mode.name === "string" && typeof mode.modeId === "string" && mode.modeId in values);
+    if (modes.length > 1) {
+      const defaultId = pickModeId(collection, values);
+      for (const mode of modes) {
+        if (mode.modeId === defaultId) defaultMode ??= mode.name as string;
+        else if (!names.has(modeKey(mode.name as string))) names.set(modeKey(mode.name as string), mode.name as string);
+      }
+    }
+    visit(Object.values(values));
+  };
+  visit([style.boundVariables, style.effects, style.paints]);
+  if (defaultMode !== undefined) names.delete(modeKey(defaultMode));
+  const modes = [...names.values()].flatMap((name): TokenModeValue[] => {
+    const modeValue = readStyleValue(style, styleReader(variables, collections, name));
+    return isTokenValue(type, modeValue) ? [{ name, value: modeValue as TokenValue }] : [];
+  });
+  const changes = modes.some((mode) => JSON.stringify(mode.value) !== JSON.stringify(value));
+  return changes ? { ...(defaultMode === undefined ? {} : { mode: defaultMode }), modes } : {};
 }
 
 /**
@@ -582,14 +688,26 @@ const quoteFamily = (name: string) => /^-?[A-Za-z][\w-]*$/.test(name)
   ? name
   : `"${name.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replaceAll("#{", "\\#{")}"`;
 
+const formatFamilies = (value: string) => fontFamilies(value).map(quoteFamily).join(", ");
+const formatShadow = (layers: ShadowLayer[]) => layers
+  .map(({ x, y, blur, spread, color, inset }) => `${inset ? "inset " : ""}${x}px ${y}px ${blur}px ${spread}px ${colorHex(color)}`).join(", ");
+/** Value of the CSS "font" property, which holds everything except letter spacing and case. */
+const formatFont = ({ fontFamily, fontSize, fontWeight, lineHeight, fontStyle }: TypographyValue) =>
+  `${fontStyle ? `${fontStyle} ` : ""}${fontWeight} ${fontSize}px/${lineHeight} ${formatFamilies(fontFamily)}`;
+
 const formatValue = (token: DesignToken, value = token.value): string => {
   if (token.type === "color") return colorHex(value as ColorValue);
-  if (token.type === "fontFamily") return fontFamilies(value as string).map(quoteFamily).join(", ");
+  if (token.type === "fontFamily") return formatFamilies(value as string);
+  if (token.type === "typography") return formatFont(value as TypographyValue);
+  if (token.type === "shadow") return formatShadow(value as ShadowLayer[]);
   if (isLineHeightRatio(token.type, value)) return String(value);
   if (dimensionTypes.includes(token.type)) return `${value}px`;
   return String(value);
 };
-const formatThemeValue = (token: DesignToken, value = token.value) => token.type === "opacity" || token.type === "fontWeight" || isLineHeightRatio(token.type, value) ? value : formatValue(token, value);
+const formatThemeValue = (token: DesignToken, value = token.value) => token.type === "typography" ? themeTypography(value as TypographyValue) : token.type === "opacity" || token.type === "fontWeight" || isLineHeightRatio(token.type, value) ? value : formatValue(token, value);
+
+// Keys and values match CSS-in-JS, so the object can be spread into a style.
+const themeTypography = (value: TypographyValue) => Object.fromEntries(typographyEntries(value, formatFamilies(value.fontFamily)).map((entry) => [entry.key, entry.value]));
 
 /** Mode name as used in selectors and keys: "High Contrast" → "high-contrast". Names without letters or digits stay as they are. */
 const modeKey = memoize((name) => kebabKey(name.replace(/</g, " lt ").replace(/>/g, " gt ").replace(/\+/g, " plus ")) || name.replace(/[\s"'\\{}<>]/g, "") || "mode");
@@ -679,7 +797,10 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
   const findAlias = aliasFinder(tokens);
   const line = (token: DesignToken, { value, alias }: ModeValue) => {
     const target = findAlias(token, alias);
-    return `  ${nameFor(token)}: ${target ? `var(${nameFor(target)})` : formatValue(token, value)};`;
+    const declaration = `  ${nameFor(token)}: ${target ? `var(${nameFor(target)})` : formatValue(token, value)};`;
+    if (token.type !== "typography") return declaration;
+    const { letterSpacing, textTransform } = value as TypographyValue;
+    return [declaration, `  ${nameFor(token)}-letter-spacing: ${letterSpacing};`, ...(textTransform ? [`  ${nameFor(token)}-text-transform: ${textTransform};`] : [])].join("\n");
   };
   const block = (selector: string, lines: string[]) => `${selector} {\n${lines.join("\n")}\n}\n`;
   const modeBlock = (key: string, lines: string[]) => {
@@ -688,7 +809,7 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
     const scheme = /^(light|dark)(-mode|-theme)?$/.exec(key)?.[1];
     const isScheme = modeSelector.includes("prefers-color-scheme");
     if (isScheme && !scheme) return block(selectorFor(defaultModeSelector, key), lines);
-    return block(modeSelector.trim().replaceAll("{mode}", () => isScheme && scheme ? scheme : key), ["  :root {", ...lines.map((text) => `  ${text}`), "  }"]);
+    return block(modeSelector.trim().replaceAll("{mode}", () => isScheme && scheme ? scheme : key), ["  :root {", ...lines.map((text) => text.replace(/^/gm, "  ")), "  }"]);
   };
   const blocks = [block(root, tokens.map((token) => line(token, token)))];
 
@@ -703,43 +824,88 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
 const cssName = (token: DesignToken) => `--${generateVariableName(token)}`;
 // Tailwind v4 builds utilities from its own names: text-* from --text-*, leading-* from --leading-*.
 const tailwindPrefixes: Partial<Record<TokenType, string>> = { fontSize: "--text", fontFamily: "--font", lineHeight: "--leading", letterSpacing: "--tracking" };
+// Tailwind copies shadow values into the utility, which would freeze the default mode there. Pointing it to a second variable keeps it switchable.
+const isSwitchedShadow = (token: DesignToken) => token.type === "shadow" && Boolean(token.modes?.length);
 const tailwindName = (token: DesignToken) => {
+  if (isSwitchedShadow(token)) return `${cssName(token)}-value`;
   const prefix = tailwindPrefixes[token.type];
   return prefix ? cssName(token).replace(`--${kebabKey(token.type)}`, prefix) : cssName(token);
 };
 
 export const renderCssVariables = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, ":root", cssName, options);
-export const renderTailwindTheme = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, "@theme", tailwindName, options);
+export function renderTailwindTheme(tokens: DesignToken[], options: CssOptions = {}): string {
+  const utilities = tokens.filter(({ type }) => type === "typography").map((token) => {
+    const name = cssName(token);
+    const { textTransform } = token.value as TypographyValue;
+    const lines = [`font: var(${name});`, `letter-spacing: var(${name}-letter-spacing);`, ...(textTransform ? [`text-transform: var(${name}-text-transform);`] : [])];
+    // Tailwind fails the whole build on utility names with other letters, such as Korean. A plain class works, without variants like "md:".
+    return /^[a-z0-9-]+$/.test(name.slice(2))
+      ? `@utility ${name.slice(2)} {\n  ${lines.join("\n  ")}\n}\n`
+      : `@layer utilities {\n  .${name.slice(2)} {\n    ${lines.join("\n    ")}\n  }\n}\n`;
+  });
+  const shadows = tokens.filter(isSwitchedShadow).map((token) => `  ${cssName(token)}: var(${tailwindName(token)});`);
+  return [renderCss(tokens, "@theme", tailwindName, options), ...(shadows.length ? [`@theme {\n${shadows.join("\n")}\n}\n`] : []), ...utilities].join("\n");
+}
+
+// Sass would read the "/" of a font shorthand as a division, so typography is a map.
+const scssTypography = (value: TypographyValue) =>
+  `(${typographyEntries(value, `(${formatFamilies(value.fontFamily)})`).map((entry) => `"${entry.property}": ${entry.value}`).join(", ")})`;
 
 export function renderScssVariables(tokens: DesignToken[]): string {
   assertUniqueNames(tokens, generateVariableName);
-  const lines = tokens.map((token) => `$${generateVariableName(token)}: ${formatValue(token)};`);
+  const format = (token: DesignToken, value = token.value) => token.type === "typography" ? scssTypography(value as TypographyValue) : formatValue(token, value);
+  const lines = tokens.map((token) => `$${generateVariableName(token)}: ${format(token)};`);
+  if (tokens.some(({ type }) => type === "typography")) {
+    lines.push("", "@mixin typography($style) {", "  @each $property, $value in $style {", "    #{$property}: $value;", "  }", "}");
+  }
   const groups = groupByMode(tokens);
   // A comma would end the map entry, so font lists need parentheses.
   const mapValue = (value: string) => value.includes(",") ? `(${value})` : value;
   if (groups.size) {
     lines.push("", "$token-modes: (");
     for (const [key, group] of groups) {
-      lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${mapValue(formatValue(token, value))},`), "  ),");
+      lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${mapValue(format(token, value))},`), "  ),");
     }
     lines.push(");");
   }
   return `${lines.join("\n")}\n`;
 }
 
-type DtcgValue = string | string[] | number | { value: number; unit: "px" };
+type DtcgValue = string | string[] | number | { value: number; unit: "px" } | RecordValue | RecordValue[];
 
 function createRecord(): RecordValue {
   return Object.create(null) as RecordValue;
 }
 
-const dtcgTypes: Record<string, string> = { color: "color", dimension: "dimension", opacity: "number", ratio: "number", fontFamily: "fontFamily", fontWeight: "fontWeight" };
+const dtcgTypes: Record<string, string> = { color: "color", dimension: "dimension", opacity: "number", ratio: "number", fontFamily: "fontFamily", fontWeight: "fontWeight", typography: "typography", shadow: "shadow" };
+
+const px = (value: number) => ({ value, unit: "px" as const });
+const dtcgFamily = (value: string) => {
+  const families = fontFamilies(value);
+  return families.length === 1 ? families[0] : families;
+};
+function dtcgTypography({ fontFamily, fontSize, fontWeight, lineHeight, letterSpacing }: TypographyValue): RecordValue {
+  const line = Number.parseFloat(lineHeight);
+  const spacing = Number.parseFloat(letterSpacing);
+  const round = (value: number) => Number(value.toFixed(4));
+  return {
+    fontFamily: dtcgFamily(fontFamily),
+    fontSize: px(fontSize),
+    fontWeight,
+    letterSpacing: px(letterSpacing.endsWith("em") ? round(spacing * fontSize) : spacing),
+    // DTCG wants a multiple of the font size and has no "normal"; browsers use about 1.2 for it.
+    lineHeight: Number.isNaN(line) ? 1.2 : lineHeight.endsWith("px") ? round(line / fontSize) : line
+  };
+}
 
 function dtcgValue(token: DesignToken, value: DesignToken["value"]): DtcgValue {
   if (token.type === "color") return colorHex(value as ColorValue);
-  if (token.type === "fontFamily") {
-    const families = fontFamilies(value as string);
-    return families.length === 1 ? families[0] : families;
+  if (token.type === "fontFamily") return dtcgFamily(value as string);
+  if (token.type === "typography") return dtcgTypography(value as TypographyValue);
+  if (token.type === "shadow") {
+    const layers = (value as ShadowLayer[]).map(({ x, y, blur, spread, color, inset }) =>
+      ({ color: colorHex(color), offsetX: px(x), offsetY: px(y), blur: px(blur), spread: px(spread), ...(inset ? { inset } : {}) }));
+    return layers.length === 1 ? layers[0] : layers;
   }
   if (isLineHeightRatio(token.type, value)) return value as number;
   if (dimensionTypes.includes(token.type)) return { value: value as number, unit: "px" };

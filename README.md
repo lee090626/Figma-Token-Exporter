@@ -1,6 +1,6 @@
 # figma-token
 
-Figma Plugin에서 현재 파일의 Variables를 읽어 개발자가 바로 쓰는 코드 파일로 다운로드합니다. 토큰 생성/편집/저장소 동기화는 하지 않는 lightweight exporter입니다.
+Figma Plugin에서 현재 파일의 Variables와 Style을 읽어 개발자가 바로 쓰는 코드 파일로 다운로드합니다. 토큰 생성/편집/저장소 동기화는 하지 않는 lightweight exporter입니다.
 
 라이트/다크 같은 mode와 변수 사이의 참조를 그대로 유지합니다.
 
@@ -108,6 +108,27 @@ npx figma-token ./figma-export.json
 - Tailwind에서는 `--font-*`, `--font-weight-*`, `--leading-*`, `--tracking-*`로 나갑니다.
 - Figma는 opacity 변수 `50`을 50%로 적용하므로 `0.5`로 바꿔 내보냅니다. 파일의 opacity가 모두 1 이하면 이미 코드용 값으로 보고 그대로 둡니다.
 
+## Color, Text, Effect style
+
+Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 Variables만 읽습니다.
+
+| Style | CSS | Tailwind |
+|---|---|---|
+| Color style (단색) | `--color-brand-primary` | `bg-brand-primary` |
+| Text style | `font: var(--typography-body)`, `letter-spacing: var(--typography-body-letter-spacing)` | `typography-body` |
+| Effect style (그림자) | `box-shadow: var(--shadow-card)` | `shadow-card` |
+
+- `tokens.scss`에서는 `@include typography($typography-body)`로 씁니다. `theme.ts`의 `theme.typography.body`는 CSS-in-JS에 그대로 펼칠 수 있습니다.
+- Style에 연결된 변수가 mode마다 다르면 mode별 값도 나갑니다. 한 Style이 mode가 여러 개인 컬렉션 둘에 연결되면 함께 바뀌는 조합은 표현하지 못합니다.
+- 변수와 이름이 같은 Style은 `--color-style-primary`처럼 이름이 바뀝니다. `Blue`와 `Blue/100`이 함께 있으면 `Blue`는 `--color-blue-default`가 됩니다.
+- 그라디언트, 이미지, 블러, 여러 색을 겹친 Style은 건너뜁니다. 대문자 변환은 나가지만 밑줄과 문단 간격은 나가지 않습니다.
+- 한글 이름의 Text style은 Tailwind에서 클래스로 쓸 수 있지만 `md:` 같은 variant는 붙지 않습니다.
+
+## 0.6으로 올릴 때
+
+- CLI를 먼저 올리세요. 0.5 이하는 Style이 든 `tokens.json`을 읽지 못합니다.
+- 기존 변수의 이름과 값은 그대로이고, Style 토큰이 새로 더해집니다.
+
 ## 0.4로 올릴 때
 
 - CLI를 먼저 올리세요. 0.2.1 이하는 글자 토큰이 든 `tokens.json`을 읽지 못합니다.
@@ -170,8 +191,8 @@ jobs:
 
 `tokens-json`은 normalized token 배열을, 나머지 포맷은 이 배열만 입력으로 변환합니다. `--dry-run`은 입력과 snapshot을 읽고 diff를 출력하지만 파일은 쓰지 않습니다.
 
-지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `opacity`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
+지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `opacity`와 Style에서 온 `typography`, `shadow`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
 
 REST API에는 Enterprise 조직의 Full seat, file 접근 권한과 `file_variables:read` scope가 필요합니다. 일반 사용자는 Plugin 방식을 사용합니다. Alias target에 선택된 mode 값이 없으면 다른 mode로 대체하지 않고 skip하며 warning을 출력합니다.
 
-Android/iOS export, shadow, 여러 속성을 묶은 typography 스타일, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.
+Android/iOS export, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.

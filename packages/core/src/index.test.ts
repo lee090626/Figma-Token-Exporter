@@ -935,7 +935,7 @@ describe("modes and aliases", () => {
   });
 
   it("names the token type a newer Plugin wrote", () => {
-    expect(unknownTokenType([tokens[0], { ...tokens[1], type: "shadow" }])).toBe("shadow");
+    expect(unknownTokenType([tokens[0], { ...tokens[1], type: "gradient" }])).toBe("gradient");
     expect(unknownTokenType(tokens)).toBeUndefined();
   });
 });

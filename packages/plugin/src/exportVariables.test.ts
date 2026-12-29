@@ -14,7 +14,7 @@ it("creates files that can be downloaded directly", () => {
     [{ id: "v", name: "spacing/base", description: "", variableCollectionId: "c", resolvedType: "FLOAT", valuesByMode: { light: 8 } }]
   );
   expect(result.count).toBe(1);
-  expect(result.typeCounts).toEqual({ color: 0, spacing: 1, radius: 0, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 0, opacity: 0 });
+  expect(result.typeCounts).toEqual({ color: 0, spacing: 1, radius: 0, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 0, opacity: 0, typography: 0, shadow: 0 });
   expect(result.files["tokens.json"]).toContain('"value": 8');
   expect(result.files["theme.ts"]).toContain('"base": "8px"');
   expect(Object.keys(result.files)).toEqual(["tokens.json", "theme.ts", "variables.css", "tokens.scss", "tailwind.css", "tokens.dtcg.json"]);
@@ -70,7 +70,7 @@ it("keeps existing Plugin exports and fallback classifications unchanged", () =>
     ]
   );
 
-  expect(result.typeCounts).toEqual({ color: 1, spacing: 1, radius: 1, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 1, opacity: 1 });
+  expect(result.typeCounts).toEqual({ color: 1, spacing: 1, radius: 1, borderWidth: 0, size: 0, fontFamily: 0, fontWeight: 0, lineHeight: 0, letterSpacing: 0, fontSize: 1, opacity: 1, typography: 0, shadow: 0 });
   expect(result.warnings).toEqual(["unclassified FLOAT variable skipped: Divider (collection: Border Colors)"]);
   expect(result.files["theme.ts"]).toContain('"fontSize": {\n    "body": "16px"');
   expect(result.files["theme.ts"]).not.toContain('"borderWidth"');
@@ -114,4 +114,16 @@ it("finds alias targets that are not in the list", () => {
     { ...variable, valuesByMode: { light: { type: "VARIABLE_ALIAS", id: "w" }, dark: { type: "VARIABLE_ALIAS", id: "lib" } } },
     { ...variable, id: "w", valuesByMode: { light: { r: 1, g: 1, b: 1, a: 1 } } }
   ])).toEqual(["lib"]);
+});
+
+it("exports styles and loads the library variables they use", () => {
+  const boundVariables = { color: { type: "VARIABLE_ALIAS", id: "library" } };
+  const styles = [
+    { type: "EFFECT" as const, name: "Card", effects: [{ type: "DROP_SHADOW", visible: true, radius: 4, offset: { x: 0, y: 1 }, color: { r: 0, g: 0, b: 0, a: 1 }, boundVariables }] },
+    { type: "EFFECT" as const, name: "Glass", effects: [{ type: "LAYER_BLUR", radius: 4 }] }
+  ];
+  expect(missingAliasIds([], styles)).toEqual(["library"]);
+  const result = createExports([], [], null, styles);
+  expect(result.files["variables.css"]).toContain("--shadow-card: 0px 1px 4px 0px #000000;");
+  expect(result.skipped).toEqual([{ name: "Glass", reason: "unsupported-style", collection: "Effect styles" }]);
 });
