@@ -150,7 +150,7 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   }
 
   const next: Config = { ...(merged ?? current) };
-  const writesDtcg = next.files ? next.files.includes("tokens.dtcg.json") : hasConfig || commandFiles.length > 0;
+  const writesDtcg = next.files ? next.files.includes("tokens.dtcg.json") : hasConfig || commandFiles.length > 0 || await exists(join(cwd, defaultOut, "tokens.dtcg.json"));
   // A new config would change what the commands left for the user do.
   if (writesDtcg && !next.dtcg && (hasConfig || !byHand.length)) next.dtcg = "legacy";
   const configText = hasConfig ? await readFile(join(cwd, configFileName), "utf8") : undefined;
@@ -197,6 +197,7 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
   for (const change of changes) log(`- ${change}`);
   if (byHand.length) log(["Change by hand:", ...byHand].join("\n"));
   if (needsTokens && !hasSnapshot) log(`Then run "npx figma-token sync" once and commit ${input}, which "sync --check" now compares with Figma.`);
+  else if (!byHand.length) log('Then run "npx figma-token" once and commit the result. A generated tokens.json gets the 2.0 format.');
   if (dryRun) return;
   for (const { path, contents } of writes) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });

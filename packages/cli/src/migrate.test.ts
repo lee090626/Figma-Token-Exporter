@@ -50,7 +50,7 @@ describe("migrate", () => {
     await write("figma-token.config.json", { $schema: "x", out: "tokens" });
     await write(".github/workflows/a.yml", "- run: npx --yes figma-token@0.6.0 --check\n");
     const before = await read("figma-token.config.json");
-    expect(await run({ dryRun: true })).toBe('Would change:\n- Update figma-token.config.json: dtcg = "legacy"\n- Update .github/workflows/a.yml');
+    expect(await run({ dryRun: true })).toBe('Would change:\n- Update figma-token.config.json: dtcg = "legacy"\n- Update .github/workflows/a.yml\nThen run "npx figma-token" once and commit the result. A generated tokens.json gets the 2.0 format.');
     expect(await read("figma-token.config.json")).toBe(before);
     await run();
     expect(JSON.parse(await read("figma-token.config.json"))).toEqual({ $schema: "x", out: "tokens", dtcg: "legacy" });
@@ -70,6 +70,12 @@ describe("migrate", () => {
     expect(await read(".github/workflows/a.yml")).toBe(`- run: npx figma-token@1 sync --check\n  env: {}\n`);
     await expect(access(join(cwd, ".figma-token/snapshot.json"))).rejects.toThrow();
     expect(await run()).toContain("Nothing to change");
+  });
+
+  it("keeps the DTCG format of a project that runs the CLI by hand", async () => {
+    await write("figma-token-output/tokens.dtcg.json", {});
+    await run();
+    expect(await readConfig(cwd)).toMatchObject({ dtcg: "legacy" });
   });
 
   it("keeps credentials in the command", async () => {
