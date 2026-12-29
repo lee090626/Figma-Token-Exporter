@@ -28,12 +28,13 @@ type PluginMessage = { type: string; requestId?: number; [key: string]: unknown 
 const doms: JSDOM[] = [];
 
 // Loads ui.html as Figma would host it; parent.postMessage is stubbed so UI → plugin messages are recorded, not looped back.
-function openUi() {
+function openUi(language = "ko-KR") {
   const sent: PluginMessage[] = [];
   const dom = new JSDOM(html, {
     runScripts: "dangerously",
     pretendToBeVisual: true,
     beforeParse(window) {
+      Object.defineProperty(window.navigator, "language", { value: language });
       Object.defineProperty(window, "parent", { value: { postMessage: (data: { pluginMessage: PluginMessage }) => sent.push(data.pluginMessage) } });
     }
   });
@@ -186,7 +187,7 @@ describe("components view", () => {
 
     ui.receive({ type: "page-components-error", requestId: read?.requestId, message: "boom" });
     expect(ui.$("componentsEmptyTitle").textContent).toBe("컴포넌트를 분석하지 못했어요");
-    expect(ui.$("componentsErrors").textContent).toContain("컴포넌트 분석 결과를 만들지 못했습니다");
+    expect(ui.$("componentsErrors").textContent).toContain("분석 결과를 만들지 못했습니다");
   });
 
   it("ignores components replies for an older page", () => {
@@ -195,5 +196,67 @@ describe("components view", () => {
     ui.receive({ type: "page-changed" });
     ui.receive({ type: "page-components", requestId: stale, page: "Old", manifests: [manifest] });
     expect(ui.$("componentsDownloads").children.length).toBe(0);
+  });
+});
+
+describe("languages", () => {
+  const korean = /[가-힣]/;
+  const visibleTexts = (window: { document: Document }) => [...window.document.body.querySelectorAll("*")]
+    .filter((element) => !["SCRIPT", "STYLE"].includes(element.tagName) && element.id !== "language")
+    .flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label"), ...[...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent)])
+    .filter((text): text is string => Boolean(text?.trim()));
+
+  it("translates every text given to t()", () => {
+    const [, dictionary] = /const english = \{\n([\s\S]*?)\n {4}\};/.exec(html) ?? [];
+    const english = JSON.parse(`{${dictionary}}`) as Record<string, string>;
+    const script = html.slice(html.indexOf("let language ="));
+    const strings = [...script.matchAll(/"((?:[^"\\\n]|\\.)*[가-힣](?:[^"\\\n]|\\.)*)"/g)].map((match) => JSON.parse(`"${match[1]}"`));
+    expect(strings.length).toBeGreaterThan(50);
+    expect(strings.filter((text) => !(text in english) && text !== "한국어")).toEqual([]);
+    for (const [key, value] of Object.entries(english)) {
+      expect(korean.test(value), value).toBe(false);
+      expect(value.match(/\{\d\}/g)?.sort() ?? [], key).toEqual(key.match(/\{\d\}/g)?.sort() ?? []);
+    }
+  });
+
+  it("starts in English outside Korea and shows no Korean", () => {
+    const ui = openUi("en-US");
+    const message = exportsMessage(ui.lastSent("ui-ready")?.requestId);
+    ui.receive({ ...message, baselineSavedAt: 1, changes: [], skipped: [{ name: "x", reason: "unsupported-type", collection: "c" }] });
+    ui.receive({ type: "page-components", requestId: ui.lastSent("ui-ready")?.requestId, page: "Icons", manifests: [] });
+    expect(visibleTexts(ui.window).filter((text) => korean.test(text))).toEqual([]);
+    expect(ui.$("refresh").textContent).toBe("Refresh");
+    expect(ui.$("componentsEmptyText").textContent).toContain('"Icons" has no components');
+  });
+
+  it("switches both ways, saves the choice, and reads the data again", () => {
+    const ui = openUi();
+    const before = visibleTexts(ui.window);
+    ui.receive(exportsMessage(ui.lastSent("ui-ready")?.requestId));
+    ui.$("language").click();
+    expect(ui.lastSent("save-language")?.language).toBe("en");
+    ui.receive(exportsMessage(ui.lastSent("refresh")?.requestId));
+    expect(ui.window.document.querySelector<HTMLElement>("#board .token")?.title).toContain("Copy name");
+    expect(ui.window.document.documentElement.lang).toBe("en");
+    ui.$("language").click();
+    expect(ui.$("refresh").textContent).toBe("새로고침");
+    for (const text of before.filter((item) => korean.test(item) && !/^(선택한 항목이|캔버스에서)/.test(item))) expect(visibleTexts(ui.window)).toContain(text);
+  });
+
+  it("reads again when switched on the error screen", () => {
+    const ui = openUi();
+    ui.receive({ type: "error", requestId: ui.lastSent("ui-ready")?.requestId, message: "boom" });
+    expect(ui.$("errorText").textContent).toBe("오류: boom");
+    ui.$("language").click();
+    ui.receive({ type: "error", requestId: ui.lastSent("refresh")?.requestId, message: "boom" });
+    expect(ui.$("errorText").textContent).toBe("Error: boom");
+  });
+
+  it("follows a saved choice before the tokens arrive", () => {
+    const ui = openUi();
+    ui.receive({ type: "language", language: "en" });
+    expect(ui.lastSent("refresh")).toBeUndefined();
+    ui.receive(exportsMessage(ui.lastSent("ui-ready")?.requestId));
+    expect(ui.$("copyTokens").textContent).toBe("Copy tokens");
   });
 });

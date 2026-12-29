@@ -55,7 +55,7 @@ async function readJson(path: string): Promise<unknown> {
 async function readSnapshot(path: string): Promise<DesignToken[]> {
   try {
     const value = await readJson(path);
-    if (!isDesignTokenArray(value)) throw new Error("snapshot은 DesignToken 배열이어야 합니다.");
+    if (!isDesignTokenArray(value)) throw new Error("The snapshot must hold a token array.");
     return value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -87,7 +87,7 @@ async function readCurrentTokens(options: SyncOptions, warn: (message: string) =
   let source: unknown;
   if (input) source = await readJson(input);
   else if (fileKey && figmaToken) source = await fetchFigmaVariables(fileKey, figmaToken);
-  else throw new Error("--input 또는 FIGMA_TOKEN과 FIGMA_FILE_KEY가 필요합니다.");
+  else throw new Error("Set FIGMA_TOKEN and FIGMA_FILE_KEY, or pass --input.");
 
   if (isDesignTokenArray(source)) return source;
 
@@ -135,8 +135,8 @@ function fixCommand({ input, format, output, exportName, modeSelector }: SyncOpt
 }
 
 export async function sync(options: SyncOptions, log = console.log, warn = console.warn): Promise<0 | 1 | undefined> {
-  if (options.check && options.dryRun) throw new Error("--check와 --dry-run은 함께 사용할 수 없습니다. 하나만 사용하세요.");
-  if (!options.input && (!options.figmaToken || !options.fileKey)) throw new Error("--input 또는 FIGMA_TOKEN과 FIGMA_FILE_KEY가 필요합니다.");
+  if (options.check && options.dryRun) throw new Error("--check and --dry-run cannot be used together.");
+  if (!options.input && (!options.figmaToken || !options.fileKey)) throw new Error("Set FIGMA_TOKEN and FIGMA_FILE_KEY, or pass --input.");
   const current = await readCurrentTokens(options, warn);
   const snapshot = await readSnapshot(options.snapshot);
   logDiffSummary(current, snapshot, log);

@@ -27,6 +27,6 @@ describe("fetchFigmaVariables", () => {
 
   it("reports invalid JSON responses", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockRejectedValue(new SyntaxError("Unexpected token")) }));
-    await expect(fetchFigmaVariables("file", "secret-token")).rejects.toThrow("Figma API 응답을 JSON으로 파싱할 수 없습니다.");
+    await expect(fetchFigmaVariables("file", "secret-token")).rejects.toThrow("The Figma API did not return JSON.");
   });
 });
