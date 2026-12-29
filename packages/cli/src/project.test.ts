@@ -207,6 +207,15 @@ describe("scan", () => {
     ]);
   });
 
+  it("does not take part of a string for a comment", async () => {
+    await write("figma-token.config.json", { files: ["variables.css"] });
+    await write("tokens.json", [token("spacing/md", 16)]);
+    await write("a.tsx", '<input accept="image/*" style={{ padding: 16 }} />;\n{/* padding: 16px */}\nconst url = "https://a.b"; const b = { gap: 16 }; // gap: 16\n');
+    expect(await run()).toEqual(["a.tsx:1 16 -> var(--spacing-md)", "a.tsx:3 16 -> var(--spacing-md)", "2 value(s) in 1 file(s) match a token."]);
+    await write("a.tsx", `${"<!-- ".repeat(50_000)}${'"a/*" '.repeat(50_000)}${"/* ".repeat(50_000)}${`rgb(1${" ".repeat(50)}`.repeat(5_000)}`);
+    expect(await run()).toEqual(["No values in the code match a token."]);
+  });
+
   it("says when nothing matches or tokens.json is missing", async () => {
     await expect(run()).rejects.toThrow("Expected token file: ./tokens.json");
     await write("tokens.json", [token("spacing/md", 16)]);
