@@ -34,6 +34,14 @@ When tokens were removed, `paste` also lists the code that still uses them: CSS 
 
 `"unit": "rem"` writes sizes, spacing, and text as rem with a 16px base; borders and shadows stay px. `exclude` leaves Figma collections out of the generated files, and tokens that pointed to them get their values. `tokens.json` keeps every collection.
 
+Find values written by hand that a token already holds. `scan` compares colors by value and lengths by value and CSS property, lists every token that fits, and changes nothing:
+
+```bash
+npx figma-token scan
+# src/App.tsx:12 bg-[#3182f6] -> bg-primary
+# src/app.css:8 16px -> var(--spacing-lg)
+```
+
 The Figma Plugin can download a ZIP or all six formats directly. Use this optional CLI when a project needs those files written to a predictable folder and checked for changes.
 
 ## Apply Plugin Tokens

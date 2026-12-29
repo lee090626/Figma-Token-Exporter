@@ -80,6 +80,14 @@ npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
 - `unit`: `rem`이면 크기, 간격, 글자를 16px 기준 rem으로 냅니다. 테두리와 그림자는 px로 둡니다. 기본값은 `px`입니다.
 - `exclude`: 생성 파일에서 뺄 Figma 컬렉션입니다. 뺀 변수를 참조하던 토큰은 실제 값을 갖습니다. `tokens.json`에는 그대로 남습니다.
 
+코드에 직접 적은 값 가운데 토큰으로 바꿀 수 있는 곳은 `scan`이 알려 줍니다. 색은 값으로, 길이는 CSS 속성까지 보고 비교합니다. 코드는 고치지 않습니다.
+
+```bash
+npx figma-token scan
+# src/App.tsx:12 bg-[#3182f6] -> bg-primary
+# src/app.css:8 16px -> var(--spacing-lg)
+```
+
 파일을 직접 받아 쓸 수도 있습니다.
 
 ```bash

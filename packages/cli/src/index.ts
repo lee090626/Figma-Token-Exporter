@@ -4,6 +4,7 @@ import { Command, InvalidArgumentError } from "commander";
 import { init } from "./init.js";
 import { paste } from "./paste.js";
 import { runDefaultWorkflow } from "./runDefaultWorkflow.js";
+import { scan } from "./scan.js";
 import { sync } from "./sync.js";
 
 // package.json is the single version source; the release workflow bumps only that file.
@@ -50,6 +51,13 @@ program.command("paste")
   .action(async (options, command) => {
     rejectParentOptions(command);
     await paste(options);
+  });
+
+program.command("scan")
+  .description("List values in the code that match a token, without changing files")
+  .action(async (_options, command) => {
+    rejectParentOptions(command);
+    await scan();
   });
 
 program.command("sync", { hidden: true })
