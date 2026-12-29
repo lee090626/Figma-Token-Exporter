@@ -31,8 +31,9 @@ const typesWithPlainNumbers: TokenType[] = ["spacing", "radius", "borderWidth", 
 const pxTypes = new Set(typeByProperty.values());
 
 const styleFile = /^\.(css|scss|sass|less)$/;
-const comments = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(?<=^|\s)\/\/[^\n]*/gm;
-const color = /(?<![\p{L}\p{N}_&/#-])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\p{L}\p{N}_-])|\brgba?\(\s*\d{1,3}\s*[,\s]\s*\d{1,3}\s*[,\s]\s*\d{1,3}\s*(?:[,/]\s*[\d.]+%?\s*)?\)/giu;
+// Strings come first, so the "/*" in accept="image/*" does not start a comment.
+const stringOrComment = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\*|<!--|(?<=^|\s)\/\/[^\n]*/gm;
+const color = /(?<![\p{L}\p{N}_&/#-])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\p{L}\p{N}_-])|\brgba?\(\s{0,9}\d{1,3}\s{0,9}[,\s]\s{0,9}\d{1,3}\s{0,9}[,\s]\s{0,9}\d{1,3}\s{0,9}(?:[,/]\s{0,9}[\d.]{1,9}%?\s{0,9})?\)/giu;
 const declaration = /(?<![\w$.-])([a-z][a-zA-Z-]*)\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|`([^`\n$]*)`|([^;,{}\n"'`]+))/g;
 const length = /(?<![\w.#-])(\d*\.?\d+)(px|rem)(?![\w-])/g;
 const arbitraryClass = /(?<![\p{L}\p{N}_-])([a-z]+(?:-[a-z]+)*)-\[(#[\da-f]+|\d*\.?\d+(?:px|rem))\]/giu;
@@ -47,6 +48,30 @@ function parseColor(text: string): string | undefined {
   const digits = text.length < 6 ? [...text.slice(1)].map((digit) => digit + digit).join("") : text.slice(1);
   const [r, g, b, a = 255] = (digits.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16));
   return colorKey({ r, g, b, a: a / 255 });
+}
+
+/** Replaces comments with spaces, so positions stay the same. */
+function blankComments(text: string): string {
+  let result = "";
+  let done = 0;
+  stringOrComment.lastIndex = 0;
+  const closers: Record<string, string> = { "/*": "*/", "<!--": "-->" };
+  for (let match = stringOrComment.exec(text); match; match = stringOrComment.exec(text)) {
+    const [opener] = match;
+    if (opener.startsWith('"') || opener.startsWith("'")) continue;
+    const closer = closers[opener];
+    const close = closer ? text.indexOf(closer, stringOrComment.lastIndex) : 0;
+    if (close === -1) {
+      // Not a comment after all. Looking for the closer again at every opener would be slow.
+      delete closers[opener];
+      continue;
+    }
+    if (closer) stringOrComment.lastIndex = close + closer.length;
+    else if (opener === "/*" || opener === "<!--") continue;
+    result += text.slice(done, match.index) + text.slice(match.index, stringOrComment.lastIndex).replace(/[^\n]/g, " ");
+    done = stringOrComment.lastIndex;
+  }
+  return result + text.slice(done);
 }
 
 const toPx = (value: string, unit: string) => Number((Number(value) * (unit === "rem" ? 16 : 1)).toFixed(4));
@@ -75,7 +100,7 @@ export function valueScanner(tokens: DesignToken[], files: readonly TokenFileNam
 
   return ({ path, extension, text: source }) => {
     const found = new Map<number, { text: string; names: string[] }>();
-    const text = source.replace(comments, (comment) => comment.replace(/[^\n]/g, " "));
+    const text = blankComments(source);
     const isStyle = styleFile.test(extension);
     const add = (index: number, value: string, matches: DesignToken[]) => {
       if (matches.length && !found.has(index)) found.set(index, { text: value, names: [...new Set(matches.map((token) => nameIn(token, extension)))] });
