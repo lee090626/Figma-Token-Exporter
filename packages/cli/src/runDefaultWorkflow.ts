@@ -16,7 +16,8 @@ export interface DefaultWorkflowOptions {
   only?: string;
 }
 
-function defaultInputError(error: unknown, path: string): never {
+export function defaultInputError(error: unknown, inputPath: string, cwd: string): never {
+  const path = relative(cwd, inputPath);
   if (error instanceof Error && error.message.startsWith("Input file not found:")) {
     throw new Error(`Expected token file: ./${path}\nProvide another file with: figma-token <input>\nOr copy tokens in the Figma Plugin and run: figma-token paste`);
   }
@@ -47,7 +48,7 @@ export async function runDefaultWorkflow(input: string | undefined, options: Def
     if (options.check) return await checkTokenFiles(settings);
     await exportTokenFiles({ ...settings, dryRun: options.dryRun });
   } catch (error) {
-    if (!input) return defaultInputError(error, relative(cwd, settings.input));
+    if (!input) return defaultInputError(error, settings.input, cwd);
     throw error;
   }
 }

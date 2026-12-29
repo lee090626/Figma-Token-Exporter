@@ -58,7 +58,7 @@ interface PreparedTokenFiles {
 
 const resolveOutputDirectory = (output?: string): string => resolve(output ?? defaultOutputDirectory());
 
-async function readPluginTokens(input: string): Promise<{ inputPath: string; tokens: DesignToken[] }> {
+export async function readPluginTokens(input: string): Promise<{ inputPath: string; tokens: DesignToken[] }> {
   const inputPath = resolve(input);
   let inputStat: Stats;
   try {

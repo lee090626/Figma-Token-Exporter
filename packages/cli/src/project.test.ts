@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readConfig } from "./config.js";
 import { detectConfig, init } from "./init.js";
 import { paste } from "./paste.js";
+import { scan } from "./scan.js";
 import { runDefaultWorkflow } from "./runDefaultWorkflow.js";
 
 let cwd: string;
@@ -168,5 +169,56 @@ describe("paste", () => {
       await expect(paste({ cwd }, async () => text, silent)).rejects.toThrow(message);
     }
     expect(await readFile(join(cwd, "tokens.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("scan", () => {
+  const color = (name: string, r: number, a = 1) => ({ name, path: name.split("/"), type: "color", value: { r, g: 0, b: 0, a } });
+  const run = async () => {
+    const logs: string[] = [];
+    await scan({ cwd }, (line) => logs.push(line));
+    return logs;
+  };
+
+  it("lists values a token already holds, by what the property means", async () => {
+    await write("figma-token.config.json", { files: ["tailwind.css"] });
+    await write("tokens.json", [color("color/brand", 255), color("color/link", 255), color("color/veil", 0, 0.5), token("spacing/md", 16), { ...token("fontSize/body", 16), type: "fontSize" }, { ...token("radius/card", 12), type: "radius" }]);
+    await write("a.css", [
+      "/* #ff0000 */ #f00 { padding: 1rem 8px; }",
+      "a { color: #F00; background: url(#f00); font-size: 16px; width: 16px; margin: -16px; }",
+      "@media (max-width: 16px) { b { border-radius: 12px; background: rgba(0, 0, 0, 50%) } }"
+    ].join("\n"));
+    await write("b.tsx", [
+      '<a href="#f00" className="hover:bg-[#ff0000] p-[16px] text-[1rem]" style={{ padding: 16, fontSize: "16px", width: 16 }} />',
+      "// color: #ff0000"
+    ].join("\n"));
+    expect(await run()).toEqual([
+      "a.css:1 1rem -> var(--spacing-md)",
+      "a.css:2 #F00 -> var(--color-brand), var(--color-link)",
+      "a.css:2 16px -> var(--text-body)",
+      "a.css:3 12px -> var(--radius-card)",
+      "a.css:3 rgba(0, 0, 0, 50%) -> var(--color-veil)",
+      "b.tsx:1 bg-[#ff0000] -> bg-brand, bg-link",
+      "b.tsx:1 p-[16px] -> p-md",
+      "b.tsx:1 text-[1rem] -> text-body",
+      "b.tsx:1 16 -> var(--spacing-md)",
+      "b.tsx:1 16px -> var(--text-body)",
+      "10 value(s) in 2 file(s) match a token."
+    ]);
+  });
+
+  it("does not take part of a string for a comment", async () => {
+    await write("figma-token.config.json", { files: ["variables.css"] });
+    await write("tokens.json", [token("spacing/md", 16)]);
+    await write("a.tsx", '<input accept="image/*" style={{ padding: 16 }} />;\n{/* padding: 16px */}\nconst url = "https://a.b"; const b = { gap: 16 }; // gap: 16\n');
+    expect(await run()).toEqual(["a.tsx:1 16 -> var(--spacing-md)", "a.tsx:3 16 -> var(--spacing-md)", "2 value(s) in 1 file(s) match a token."]);
+    await write("a.tsx", `${"<!-- ".repeat(50_000)}${'"a/*" '.repeat(50_000)}${"/* ".repeat(50_000)}${`rgb(1${" ".repeat(50)}`.repeat(5_000)}`);
+    expect(await run()).toEqual(["No values in the code match a token."]);
+  });
+
+  it("says when nothing matches or tokens.json is missing", async () => {
+    await expect(run()).rejects.toThrow("Expected token file: ./tokens.json");
+    await write("tokens.json", [token("spacing/md", 16)]);
+    expect(await run()).toEqual(["No values in the code match a token."]);
   });
 });

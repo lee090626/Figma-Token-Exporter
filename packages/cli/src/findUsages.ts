@@ -22,7 +22,8 @@ const utilities: Partial<Record<TokenType, string[]>> = {
   opacity: ["opacity"],
   shadow: ["shadow"]
 };
-const typesByUtility = new Map<string, TokenType[]>();
+/** Tailwind utility → the tokens it reads. */
+export const typesByUtility = new Map<string, TokenType[]>();
 for (const [type, names] of Object.entries(utilities)) {
   for (const name of names) typesByUtility.set(name, [...(typesByUtility.get(name) ?? []), type as TokenType]);
 }
