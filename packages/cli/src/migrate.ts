@@ -24,7 +24,7 @@ const anySync = /figma-token(?:@[\w.^~-]+)?[ \t]+sync\b[^\n&;|"]*/g;
 /** Commands in another folder, or with options on the next lines, cannot be moved from here. */
 const elsewhere = /working-directory:|\b(?:cd|pushd)[ \t]|figma-token[^\n]*[ \t]sync\b[^\n]*\n[ \t]*--\w/;
 /** Anything else in front, such as "pnpm --filter web exec", may run the command somewhere else. */
-const runsHere = /(?:^|[:"&|;-])[ \t]*(?:(?:npx|bunx|yarn(?: dlx)?|pnpm(?: exec| dlx)?)(?: --yes| -y)?[ \t]+)?$/;
+const runsHere = /(?:^[ \t]*-?|[:"&|;])[ \t]*(?:(?:npx|bunx|yarn(?: dlx)?|pnpm(?: exec| dlx)?)(?: --yes| -y)?[ \t]+)?$/;
 /** Commands that write files by the config or its defaults. */
 const otherCommand = /figma-token(?:@[\w.^~-]+)?(?![\w./-])(?![ \t]+(?:scan|migrate)\b)/;
 
@@ -132,13 +132,14 @@ export async function migrate({ dryRun = false, version, cwd = process.cwd() }: 
     const plain = commandFiles.some(({ text }) => text.replace(anySync, "").replace(/"figma-token"\s*:/g, "").match(otherCommand));
     const ownTokens = await exists(join(cwd, "tokens.json")) && !configs.some((item) => item.input === "tokens.json");
     const sources = new Set(parsed.map((item) => item?.rest.filter((word) => word !== "--check" && word !== "--dry-run").join(" ")));
+    const fileKeys = new Set(syncFiles.flatMap(({ text }) => [...text.matchAll(/FIGMA_FILE_KEY["']?[ \t]*[:=][ \t]*([^\n]*)/g)].map((match) => match[1].trim())));
     if (packageText && syncFiles.length && hasOldDependency(packageText)) {
       byHand.push("package.json has an older figma-token. Run npm install -D figma-token@latest, then migrate again.");
     } else if (
       parsed.length === total && !parsed.includes(undefined)
       && !syncFiles.some(({ text }) => elsewhere.test(text) || [...text.matchAll(anySync)].some(({ index }) => !runsHere.test(text.slice(text.lastIndexOf("\n", index) + 1, index))))
       // One command now writes every file, so all have to read the same Figma file.
-      && sources.size === 1
+      && sources.size === 1 && fileKeys.size <= 1
       // Without a config, these use the defaults and another tokens.json, which a new config would change.
       && (hasConfig || (!plain && !ownTokens))
     ) merged = mergeConfigs(current, hasConfig, configs);
