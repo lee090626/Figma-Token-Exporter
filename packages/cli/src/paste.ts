@@ -62,7 +62,7 @@ export async function paste({ dryRun = false, cwd = process.cwd() }: { dryRun?: 
   const inputPath = settings.input;
   const changes = diffTokens(await readPrevious(inputPath), tokens);
   log(changes.length ? `${changes.length} token(s) changed:` : "No tokens changed.");
-  for (const { type, token } of changes.slice(0, maxListed)) log(`- ${type} ${token.name.replace(/\p{Cc}/gu, "")}`);
+  for (const { type, token } of changes.slice(0, maxListed)) log(`- ${type} ${token.path.join("/").replace(/\p{Cc}/gu, "")}`);
   if (changes.length > maxListed) log(`- and ${changes.length - maxListed} more`);
   // Render before writing, so tokens that cannot be exported do not replace a working file.
   renderTokenFiles(tokens, settings);

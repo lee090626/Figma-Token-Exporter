@@ -570,6 +570,14 @@ describe("core", () => {
     expect(diffTokens(old, current).find(({ type }) => type === "changed")?.previous).toBe(tokens[3]);
   });
 
+  it("reports a token that starts switching by mode as one change", () => {
+    const before = [{ name: "Card", path: ["shadow", "Card"], type: "radius" as const, value: 1, collection: "c" }];
+    const after = [{ ...before[0], mode: "Light", modes: [{ name: "Dark", value: 2 }] }];
+    expect(diffTokens(before, after)).toEqual([{ type: "changed", token: after[0], previous: before[0] }]);
+    expect(diffTokens(after, before).map(({ type }) => type)).toEqual(["changed"]);
+    expect(diffTokens(before, [{ ...after[0], collection: "other" }]).map(({ type }) => type)).toEqual(["removed", "added"]);
+  });
+
   it("warns when alias targets are missing, cyclic, or the wrong type", () => {
     const warnings: string[] = [];
     const result = normalizeFigmaVariables({

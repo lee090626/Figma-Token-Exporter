@@ -631,7 +631,8 @@ function opacityToFraction(tokens: DesignToken[]): DesignToken[] {
     : token);
 }
 
-const identity = (token: DesignToken) => `${token.path.join("/")}\0${token.collection ?? ""}\0${token.mode ?? ""}`;
+const tokenKey = (token: DesignToken) => `${token.path.join("/")}\0${token.collection ?? ""}`;
+const identity = (token: DesignToken) => `${tokenKey(token)}\0${token.mode ?? ""}`;
 const compareText = (a: string, b: string) => a === b ? 0 : a.localeCompare(b);
 
 function sortBy<T>(items: T[], tokenOf: (item: T) => DesignToken, tieBreak: (a: T, b: T) => number = () => 0): T[] {
@@ -650,12 +651,15 @@ export function diffTokens(previous: DesignToken[], current: DesignToken[]): Tok
   const before = new Map(previous.map((token) => [identity(token), token]));
   const after = new Map(current.map((token) => [identity(token), token]));
   const diffs: TokenDiff[] = [];
+  // A token that starts or stops switching by mode gains or loses its mode name, but is still the same token.
+  const removed = new Map<string, DesignToken[]>();
+  for (const [key, token] of before) if (!after.has(key)) removed.set(tokenKey(token), [...(removed.get(tokenKey(token)) ?? []), token]);
   for (const [key, token] of after) {
-    const old = before.get(key);
+    const old = before.get(key) ?? removed.get(tokenKey(token))?.shift();
     if (!old) diffs.push({ type: "added", token });
     else if (JSON.stringify(old) !== JSON.stringify(token)) diffs.push({ type: "changed", token, previous: old });
   }
-  for (const [key, token] of before) if (!after.has(key)) diffs.push({ type: "removed", token });
+  for (const token of [...removed.values()].flat()) diffs.push({ type: "removed", token });
   const order = { added: 0, changed: 1, removed: 2 };
   return sortBy(diffs, (diff) => diff.token, (a, b) => order[a.type] - order[b.type]);
 }

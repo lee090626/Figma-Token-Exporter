@@ -63,12 +63,12 @@ describe("init", () => {
   it("writes a config the CLI can read and never replaces existing files", async () => {
     await init({ ci: true, version: "1.2.3", cwd }, silent);
     expect(await readConfig(cwd)).toEqual({ input: "tokens.json", out: "tokens", files: ["variables.css"] });
-    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1.2.3 --check");
+    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1 --check");
 
     await write("figma-token.config.json", { out: "mine" });
     await init({ ci: true, version: "9.9.9", cwd }, silent);
     expect(await readConfig(cwd)).toEqual({ out: "mine" });
-    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1.2.3 --check");
+    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1 --check");
   });
 });
 

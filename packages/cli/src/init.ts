@@ -35,6 +35,7 @@ export async function detectConfig(cwd: string): Promise<Config> {
   };
 }
 
+// The major version only, so fixes and new token types arrive without editing the workflow.
 export const workflowFor = (version: string) => `name: Figma token check
 on: [pull_request]
 permissions:
@@ -45,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Fails when tokens.json changed but the generated files did not.
-      - run: npx --yes figma-token@${version} --check
+      - run: npx --yes figma-token@${version.split(".")[0]} --check
 `;
 
 export async function init({ ci = false, version, cwd = process.cwd() }: { ci?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {
