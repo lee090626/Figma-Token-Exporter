@@ -939,3 +939,15 @@ describe("modes and aliases", () => {
     expect(unknownTokenType(tokens)).toBeUndefined();
   });
 });
+
+describe("system color scheme", () => {
+  it("wraps light and dark in the media query and keeps other modes on the attribute", () => {
+    const tokens: DesignToken[] = [
+      { name: "color/bg", path: ["color", "bg"], type: "color", value: { r: 255, g: 255, b: 255, a: 1 }, mode: "Light", modes: [{ name: "Dark", value: { r: 0, g: 0, b: 0, a: 1 } }] },
+      { name: "spacing/md", path: ["spacing", "md"], type: "spacing", value: 8, mode: "Cozy", modes: [{ name: "Compact", value: 4 }] }
+    ];
+    const css = renderCssVariables(tokens, { modeSelector: "@media (prefers-color-scheme: {mode})" });
+    expect(css).toContain("@media (prefers-color-scheme: dark) {\n  :root {\n    --color-bg: #000000;\n  }\n}");
+    expect(css).toContain('[data-theme~="compact"] {\n  --spacing-md: 4px;');
+  });
+});

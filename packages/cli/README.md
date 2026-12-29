@@ -8,6 +8,26 @@
 npm install -D figma-token
 ```
 
+## Set Up Once, Then Paste
+
+```bash
+npx figma-token init --ci   # writes figma-token.config.json and a GitHub Actions check
+npx figma-token paste       # after pressing the copy button in the Plugin
+```
+
+`init` reads `package.json` and picks files for Tailwind, Sass, or CSS-in-JS. `paste` lists the changed tokens, saves `tokens.json`, and generates the files. Add `--dry-run` to only see the changes.
+
+`figma-token.config.json` applies to every run, including `--check`. Command line options win over it.
+
+```json
+{
+  "input": "tokens.json",
+  "out": "src/tokens",
+  "files": ["tailwind.css"],
+  "modeSelector": ".{mode}"
+}
+```
+
 The Figma Plugin can download a ZIP or all six formats directly. Use this optional CLI when a project needs those files written to a predictable folder and checked for changes.
 
 ## Apply Plugin Tokens
@@ -64,6 +84,8 @@ CSS and Tailwind output puts the default mode in `:root` / `@theme` and every mo
 npx figma-token --mode-selector '.{mode}'
 npx figma-token --check --mode-selector '.{mode}'
 ```
+
+Use `@media (prefers-color-scheme: {mode})` to follow the system setting. Modes other than light and dark stay on `data-theme`.
 
 `theme.ts` also exports `themeModes`, `tokens.scss` adds a `$token-modes` map, and `tokens.dtcg.json` stores modes under `$extensions["figma-token"]`.
 

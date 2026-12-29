@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import { Command, InvalidArgumentError } from "commander";
+import { init } from "./init.js";
+import { paste } from "./paste.js";
 import { runDefaultWorkflow } from "./runDefaultWorkflow.js";
 import { sync } from "./sync.js";
 
@@ -11,6 +13,11 @@ const syncFormats = ["tokens-json", "theme-ts", "variables-css", "tokens-scss", 
 function parseSyncFormat(value: string): string {
   if (!syncFormats.includes(value)) throw new InvalidArgumentError(`format은 ${syncFormats.join(", ")} 중 하나여야 합니다.`);
   return value;
+}
+
+// "figma-token --dry-run paste" would otherwise ignore the option and write files.
+function rejectParentOptions(command: Command): void {
+  if (Object.keys(command.parent?.opts() ?? {}).length) throw new Error(`Put options after the command: figma-token ${command.name()} --help`);
 }
 
 const program = new Command()
@@ -27,6 +34,22 @@ const program = new Command()
   .action(async (input, options) => {
     const exitCode = await runDefaultWorkflow(input, options);
     if (exitCode === 1) process.exitCode = exitCode;
+  });
+
+program.command("init")
+  .description("Create figma-token.config.json for this project")
+  .option("--ci", "also add a GitHub Actions workflow that runs --check on pull requests")
+  .action(async (options, command) => {
+    rejectParentOptions(command);
+    await init({ ...options, version });
+  });
+
+program.command("paste")
+  .description("Save the tokens copied in the Figma Plugin and generate files")
+  .option("--dry-run", "show what would change without writing files")
+  .action(async (options, command) => {
+    rejectParentOptions(command);
+    await paste(options);
   });
 
 program.command("sync", { hidden: true })

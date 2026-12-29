@@ -211,7 +211,7 @@
         <span id="tokenCount" class="mono muted"></span>
         <span class="spacer"></span>
         <button id="refresh" type="button" title="Figma 변수 다시 읽기"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 11-1.6-3.9M13.5 2.5v3h-3"/></svg>새로고침</button>
-        <button id="downloadTokens" class="mono" type="button">tokens.json</button>
+        <button id="copyTokens" type="button" title="복사한 뒤 프로젝트에서 npx figma-token paste">토큰 복사</button>
         <div class="formats">
           <button id="formatsToggle" type="button" aria-expanded="false" aria-controls="formatsMenu">6 formats ▾</button>
           <div id="formatsMenu" class="menu" hidden><p>파일별 다운로드</p><div id="individualDownloads"></div></div>
@@ -254,9 +254,10 @@
         <div id="step2" class="step doing">
           <span class="ring" aria-hidden="true"></span>
           <div class="step-body">
-            <div class="row"><p class="step-title" style="flex: 1; min-width: 200px">tokens.json을 프로젝트 루트에 두고 실행</p><button id="undoStep2" class="link when-done" type="button">되돌리기</button></div>
+            <div class="row"><p class="step-title" style="flex: 1; min-width: 200px">토큰을 복사하고 프로젝트 루트에서 실행</p><button id="undoStep2" class="link when-done" type="button">되돌리기</button></div>
             <div class="row when-doing">
-              <div class="command"><code>$ npx figma-token</code><button id="copyCommand" type="button">복사</button></div>
+              <button id="copyTokensStep" type="button">토큰 복사</button>
+              <div class="command"><code>$ npx figma-token paste</code><button id="copyCommand" type="button">명령 복사</button></div>
               <button id="ranCommand" class="primary" type="button">실행했어요</button>
             </div>
           </div>
@@ -395,6 +396,14 @@
       <header class="topbar"><h1>패치내역</h1></header>
       <div class="body">
         <article class="patch">
+          <h2>v0.5.0 <span class="muted">2026.12.29</span></h2>
+          <ul>
+            <li>토큰을 복사하고 프로젝트에서 npx figma-token paste를 실행하면 끝나요. 파일을 받아 옮기지 않아도 돼요.</li>
+            <li>npx figma-token init이 프로젝트에 맞는 설정 파일을 만들어 줘요.</li>
+            <li>tokens.json은 파일 목록에서 받을 수 있어요.</li>
+          </ul>
+        </article>
+        <article class="patch">
           <h2>v0.4.0 <span class="muted">2026.12.29</span></h2>
           <ul>
             <li>글꼴, 글자 굵기, 줄 높이, 자간도 내보내요.</li>
@@ -468,7 +477,7 @@
       "    runs-on: ubuntu-latest",
       "    steps:",
       "      - uses: actions/checkout@v4",
-      "      # tokens.json과 생성된 파일이 같은지 검사해요. --out으로 폴더를 바꿨다면 여기에도 붙이세요.",
+      "      # tokens.json과 생성된 파일이 같은지 검사해요. 폴더와 파일은 figma-token.config.json을 따라요.",
       "      - run: npx figma-token --check",
       "      # Figma Enterprise라면 위 줄 대신 아래를 쓰세요. Figma의 최신 값과 직접 비교해요.",
       "      # - run: npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css",
@@ -824,7 +833,6 @@
 
     function showExportDownloads() {
       const buttons = Object.keys(files)
-        .filter((filename) => filename !== "tokens.json")
         .map((filename) => createDownloadButton(filename, () => download(filename)));
       $("individualDownloads").replaceChildren(...buttons);
     }
@@ -970,6 +978,12 @@
       flash(`${filename} 다운로드됨`);
     }
 
+    function copyTokens() {
+      if (!copyText(files["tokens.json"])) return flash("복사하지 못했어요. tokens.json을 다운로드해 주세요.");
+      saveBaseline();
+      flash("복사했어요. 프로젝트에서 npx figma-token paste");
+    }
+
     function downloadAll() {
       saveBaseline();
       triggerDownload(new Blob([createZip(Object.entries(files))], { type: "application/zip" }), "figma-token-export.zip");
@@ -1041,16 +1055,17 @@
     $("downloadAll").onclick = () => downloadAll();
     $("openCheck").onclick = () => show("check");
     $("saveBaseline").onclick = () => saveBaseline(true);
-    $("downloadTokens").onclick = () => download("tokens.json");
+    $("copyTokens").onclick = () => copyTokens();
     $("formatsToggle").onclick = () => {
       $("formatsMenu").hidden = !$("formatsMenu").hidden;
       $("formatsToggle").setAttribute("aria-expanded", String(!$("formatsMenu").hidden));
     };
     $("copyCommand").onclick = () => {
-      const copied = copyText("npx figma-token");
+      const copied = copyText("npx figma-token paste");
       $("copyCommand").textContent = copied ? "복사됨" : "실패";
-      setTimeout(() => $("copyCommand").textContent = "복사", 1500);
+      setTimeout(() => $("copyCommand").textContent = "명령 복사", 1500);
     };
+    $("copyTokensStep").onclick = () => copyTokens();
     $("ranCommand").onclick = () => setStep("step2", true);
     $("undoStep2").onclick = () => setStep("step2", false);
     $("addedWorkflow").onclick = () => setStep("step3", true);

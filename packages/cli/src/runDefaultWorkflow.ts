@@ -1,3 +1,5 @@
+import { relative, resolve } from "node:path";
+import { readConfig } from "./config.js";
 import {
   checkTokenFiles,
   defaultInputFile,
@@ -14,33 +16,36 @@ export interface DefaultWorkflowOptions {
   only?: string;
 }
 
-function outputDirectory(options: DefaultWorkflowOptions): string {
-  return options.out ?? defaultOutputDirectory();
-}
-
-function defaultInputError(error: unknown, usesDefaultInput: boolean): never {
-  if (usesDefaultInput && error instanceof Error && error.message.startsWith("Input file not found:")) {
-    throw new Error("Expected token file: ./tokens.json\nProvide another file with: figma-token <input>");
+function defaultInputError(error: unknown, path: string): never {
+  if (error instanceof Error && error.message.startsWith("Input file not found:")) {
+    throw new Error(`Expected token file: ./${path}\nProvide another file with: figma-token <input>\nOr copy tokens in the Figma Plugin and run: figma-token paste`);
   }
   throw error;
 }
 
-export async function runDefaultWorkflow(input: string | undefined, options: DefaultWorkflowOptions): Promise<0 | 1 | undefined> {
+/** Options from the command line win over figma-token.config.json, which wins over the defaults. */
+export async function resolveSettings(input: string | undefined, options: DefaultWorkflowOptions, cwd: string) {
+  const config = await readConfig(cwd);
+  return {
+    input: resolve(cwd, input ?? config.input ?? defaultInputFile(cwd)),
+    output: resolve(cwd, options.out ?? config.out ?? defaultOutputDirectory(cwd)),
+    modeSelector: options.modeSelector ?? config.modeSelector,
+    only: options.only === undefined ? config.files : parseFileNames(options.only)
+  };
+}
+
+export async function runDefaultWorkflow(input: string | undefined, options: DefaultWorkflowOptions, cwd = process.cwd()): Promise<0 | 1 | undefined> {
   if (options.check && options.dryRun) {
     throw new Error("--check와 --dry-run은 함께 사용할 수 없습니다. 하나만 사용하세요.");
   }
 
-  const usesDefaultInput = !input;
-  const inputPath = input ?? defaultInputFile();
-  const { modeSelector } = options;
-  const only = options.only === undefined ? undefined : parseFileNames(options.only);
+  const settings = await resolveSettings(input, options, cwd);
 
   try {
-    if (options.check) {
-      return checkTokenFiles({ input: inputPath, output: outputDirectory(options), modeSelector, only });
-    }
-    await exportTokenFiles({ input: inputPath, output: outputDirectory(options), dryRun: options.dryRun, modeSelector, only });
+    if (options.check) return await checkTokenFiles(settings);
+    await exportTokenFiles({ ...settings, dryRun: options.dryRun });
   } catch (error) {
-    return defaultInputError(error, usesDefaultInput);
+    if (!input) return defaultInputError(error, relative(cwd, settings.input));
+    throw error;
   }
 }
