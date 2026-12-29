@@ -1,6 +1,6 @@
 {
   "name": "figma-token",
-  "version": "1.5.0",
+  "version": "2.0.0-beta.1",
   "description": "Export Figma Variables to design token files.",
   "license": "MIT",
   "type": "module",
@@ -10,7 +10,7 @@
     "url": "git+https://github.com/lee090626/Figma-Token-Exporter.git",
     "directory": "packages/cli"
   },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "keywords": ["figma", "design-tokens", "figma-variables", "tailwindcss", "css-variables", "dtcg"],
   "files": [
     "dist",

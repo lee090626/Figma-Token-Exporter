@@ -1,7 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import { diffTokens, outputNames, renderTokensJson, withoutCollections, type DesignToken } from "@lee090626/core";
-import { deprecations, warnDeprecations } from "./deprecations.js";
 import { exportTokenFiles, parsePluginTokens, renderTokenFiles, tokenFileNames } from "./exportTokens.js";
 import { usageFinder, type Usage } from "./findUsages.js";
 import { readSourceFiles } from "./projectFiles.js";
@@ -63,7 +62,6 @@ export async function applyTokens(previous: DesignToken[], tokens: DesignToken[]
   if (changes.length > maxListed) log(`- and ${changes.length - maxListed} more`);
   // Render before writing, so tokens that cannot be exported do not replace a working file.
   renderTokenFiles(tokens, settings);
-  warnDeprecations(deprecations(settings));
   if (dryRun) return logUsages(previous, tokens, settings, cwd, log);
 
   await mkdir(dirname(inputPath), { recursive: true });

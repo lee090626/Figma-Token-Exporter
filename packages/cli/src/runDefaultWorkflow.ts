@@ -1,6 +1,5 @@
 import { relative, resolve } from "node:path";
 import { readConfig } from "./config.js";
-import { deprecations, warnDeprecations } from "./deprecations.js";
 import {
   checkTokenFiles,
   defaultInputFile,
@@ -48,7 +47,6 @@ export async function runDefaultWorkflow(input: string | undefined, options: Def
 
   const settings = await resolveSettings(input, options, cwd);
 
-  warnDeprecations(deprecations(settings));
   try {
     if (options.check) return await checkTokenFiles(settings);
     await exportTokenFiles({ ...settings, dryRun: options.dryRun });

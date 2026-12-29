@@ -699,7 +699,8 @@ export function diffTokens(previous: DesignToken[], current: DesignToken[]): Tok
   return sortBy(diffs, (diff) => diff.token, (a, b) => order[a.type] - order[b.type]);
 }
 
-export const renderTokensJson = (tokens: DesignToken[]) => `${JSON.stringify(tokens, null, 2)}\n`;
+/** Format 2. Older CLIs read arrays only; 1.5 and later read both. */
+export const renderTokensJson = (tokens: DesignToken[]) => `${JSON.stringify({ version: 2, tokens }, null, 2)}\n`;
 
 const camelKey = (value: string, fallback = "default") => {
   let key = words(value).map((word, index) => index ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase()).join("") || fallback;
@@ -1021,7 +1022,7 @@ function dtcgTypography({ fontFamily, fontSize, fontWeight, lineHeight, letterSp
 export type DtcgFormat = "legacy" | "2025.10";
 
 export interface DtcgOptions extends UnitOptions {
-  /** Defaults to "legacy". */
+  /** Defaults to "2025.10". */
   dtcg?: DtcgFormat;
 }
 
@@ -1090,7 +1091,7 @@ function assignNestedValue(root: RecordValue, path: string[], value: unknown, er
   });
 }
 
-export function renderDtcgJson(tokens: DesignToken[], { unit = "px", dtcg = "legacy" }: DtcgOptions = {}): string {
+export function renderDtcgJson(tokens: DesignToken[], { unit = "px", dtcg = "2025.10" }: DtcgOptions = {}): string {
   const root = createRecord();
   const paths = new Set<string>();
   const findAlias = aliasFinder(tokens);
