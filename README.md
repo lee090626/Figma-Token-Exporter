@@ -56,6 +56,14 @@ npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
 
 `init`은 `package.json`을 보고 Tailwind, Sass, CSS-in-JS에 맞는 파일을 고릅니다. `paste`는 바뀐 토큰을 보여 주고 `tokens.json`을 저장한 뒤 코드 파일을 만듭니다. `--dry-run`을 붙이면 보여 주기만 합니다.
 
+토큰이 지워졌으면 아직 그 토큰을 쓰는 코드도 알려 줍니다. CSS 변수, SCSS 변수, Tailwind 클래스, `theme.ts` 경로를 찾고, 종료 코드는 바꾸지 않습니다. `` `bg-${name}` ``처럼 실행 중에 만드는 이름은 찾지 못합니다.
+
+```text
+2 place(s) still use removed tokens:
+- src/App.tsx:12 bg-brand-old
+- src/app.css:3 --color-brand-old
+```
+
 설정은 `figma-token.config.json`에 저장되고 모든 실행과 `--check`에 적용됩니다. 명령줄 옵션이 설정보다 우선합니다.
 
 ```json

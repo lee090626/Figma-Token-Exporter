@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import { diffTokens, renderTokensJson, type DesignToken } from "@lee090626/core";
-import { exportTokenFiles, parsePluginTokens, renderTokenFiles } from "./exportTokens.js";
+import { exportTokenFiles, parsePluginTokens, renderTokenFiles, tokenFileNames } from "./exportTokens.js";
+import { usageFinder, type Usage } from "./findUsages.js";
+import { readSourceFiles } from "./projectFiles.js";
 import { resolveSettings } from "./runDefaultWorkflow.js";
 import { writeFilesAtomically } from "./writeFiles.js";
 
@@ -46,6 +48,22 @@ async function readPrevious(path: string): Promise<DesignToken[]> {
 }
 
 const maxListed = 20;
+const maxUsages = 100;
+
+/** Information only: the design is right even when code still has to follow it. */
+async function logUsages(removed: DesignToken[], tokens: DesignToken[], settings: Awaited<ReturnType<typeof resolveSettings>>, cwd: string, log: (message: string) => void): Promise<void> {
+  if (!removed.length) return;
+  const findUsages = usageFinder(removed, tokens, settings.only ?? tokenFileNames);
+  const usages: Usage[] = [];
+  for await (const file of readSourceFiles(cwd, settings.output)) usages.push(...findUsages(file));
+  if (!usages.length) {
+    log("No code uses the removed tokens. Names built at runtime are not checked.");
+    return;
+  }
+  log(`${usages.length} place(s) still use removed tokens:`);
+  for (const { path, line, text } of usages.slice(0, maxUsages)) log(`- ${path}:${line} ${text}`.replace(/\p{Cc}/gu, ""));
+  if (usages.length > maxUsages) log(`- and ${usages.length - maxUsages} more`);
+}
 
 export async function paste({ dryRun = false, cwd = process.cwd() }: { dryRun?: boolean; cwd?: string }, read = readClipboard, log = console.log): Promise<void> {
   const text = (await read()).replace(/^\uFEFF/, "").trim();
@@ -66,10 +84,12 @@ export async function paste({ dryRun = false, cwd = process.cwd() }: { dryRun?: 
   if (changes.length > maxListed) log(`- and ${changes.length - maxListed} more`);
   // Render before writing, so tokens that cannot be exported do not replace a working file.
   renderTokenFiles(tokens, settings);
-  if (dryRun) return;
+  const removed = changes.filter(({ type }) => type === "removed").map(({ token }) => token);
+  if (dryRun) return logUsages(removed, tokens, settings, cwd, log);
 
   await mkdir(dirname(inputPath), { recursive: true });
   await writeFilesAtomically([{ path: inputPath, contents: renderTokensJson(tokens) }], (path) => new Error(`Cannot write token file: ${path}`));
   log(`Saved ${relative(cwd, inputPath)}`);
   await exportTokenFiles(settings, log);
+  await logUsages(removed, tokens, settings, cwd, log);
 }

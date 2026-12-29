@@ -17,6 +17,8 @@ npx figma-token paste       # after pressing the copy button in the Plugin
 
 `init` reads `package.json` and picks files for Tailwind, Sass, or CSS-in-JS. `paste` lists the changed tokens, saves `tokens.json`, and generates the files. Add `--dry-run` to only see the changes.
 
+When tokens were removed, `paste` also lists the code that still uses them: CSS variables, SCSS variables, Tailwind classes, and `theme.ts` paths. This never changes the exit code. Files ignored by Git are skipped, and names built at runtime, such as `` `bg-${name}` ``, are not found.
+
 `figma-token.config.json` applies to every run, including `--check`. Command line options win over it.
 
 ```json
