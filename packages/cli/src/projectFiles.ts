@@ -47,7 +47,8 @@ function withoutOtherProjects(paths: string[], cwd: string): string[] {
 }
 
 /** Reads style and script files, without the token files this CLI generates. */
-export async function* readSourceFiles(cwd: string, outputFolder: string): AsyncGenerator<SourceFile> {
+export async function* readSourceFiles(folder: string, outputFolder: string): AsyncGenerator<SourceFile> {
+  const cwd = resolve(folder);
   const generated = new Set<string>(tokenFileNames.map((name) => resolve(outputFolder, name)));
   const paths = withoutOtherProjects(await listFiles(cwd), cwd).filter((path) => extensions.has(extname(path).toLowerCase()) && !generated.has(path)).sort();
   for (const path of paths) {
