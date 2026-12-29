@@ -122,6 +122,8 @@ describe("migrate", () => {
     ["tokens.json is not from sync", { "package.json": scripts("figma-token sync --output figma-vars.json"), "tokens.json": [token("a/b", 1)] }],
     ["commands read different Figma files", { "package.json": scripts(`${css} --file-key A`, "figma-token sync --format tailwind-css --output src/tailwind.css --file-key B") }],
     ["a workspace package runs it", { "package.json": scripts(`pnpm --filter web exec ${css}`) }],
+    ["npm runs it in a workspace package", { "package.json": scripts(`npm exec -w web -- ${css}`) }],
+    ["steps set different Figma files", { ".github/workflows/a.yml": `- run: npx ${css}\n  env:\n    FIGMA_FILE_KEY: A\n- run: npx figma-token sync --format tailwind-css --output src/tailwind.css\n  env:\n    FIGMA_FILE_KEY: B\n` }],
     ["a step runs in another folder", { ".github/workflows/a.yml": `- run: npx ${css}\n  working-directory: web\n` }],
     ["options are on the next lines", { ".github/workflows/a.yml": "- run: >\n    npx figma-token sync\n    --format variables-css\n    --output src/variables.css\n" }],
     ["the installed version is older", { "package.json": { ...scripts(css), devDependencies: { "figma-token": "^1.4.0" } } }]
