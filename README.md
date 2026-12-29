@@ -91,7 +91,7 @@ npx figma-token ./figma-export.json
 
 ## Mode와 alias
 
-- 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 함께 씁니다.
+- 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 한 요소에 함께 씁니다. Style 하나가 두 컬렉션에 연결되면 두 mode를 함께 켰을 때의 값도 나갑니다.
 - `.dark` 클래스를 쓰는 프로젝트는 CLI에서 선택자를 바꿉니다: `npx figma-token --mode-selector '.{mode}'`. `--check`에도 같은 옵션을 붙이세요.
 - 시스템 설정을 따르려면 선택자로 `@media (prefers-color-scheme: {mode})`를 씁니다. 라이트·다크가 아닌 mode는 계속 `data-theme`으로 바꿉니다.
 - `theme.ts`는 `themeModes`를, `tokens.scss`는 `$token-modes` map을 추가로 내보냅니다. `tokens.dtcg.json`은 `$extensions["figma-token"].modes`에 담습니다.
