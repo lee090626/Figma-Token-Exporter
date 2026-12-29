@@ -1,6 +1,6 @@
 /// <reference types="@figma/plugin-typings" />
 
-import { isDesignTokenArray, type DesignToken, type FigmaStyle } from "@lee090626/core";
+import { isDesignTokenArray, readVersionedTokens, type DesignToken, type FigmaStyle } from "@lee090626/core";
 import { createComponentManifest, collectVariableIds, createFrameManifest, frameManifestFiles } from "./componentManifest.js";
 import { createExports, missingAliasIds, type PluginCollection, type PluginVariable } from "./exportVariables.js";
 
@@ -111,8 +111,8 @@ function readBaseline(): { tokens: DesignToken[]; savedAt: number } | null {
 
 function saveBaseline(tokensJson: string) {
   try {
-    const tokens: unknown = JSON.parse(tokensJson);
-    if (!isDesignTokenArray(tokens)) return { ok: false };
+    const tokens = readVersionedTokens(JSON.parse(tokensJson));
+    if (!tokens) return { ok: false };
     const savedAt = Date.now();
     const json = JSON.stringify(tokens);
     const chunks = Math.ceil(json.length / BASELINE_CHUNK);

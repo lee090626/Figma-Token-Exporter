@@ -29,13 +29,13 @@ When tokens were removed, `paste` also lists the code that still uses them: CSS 
   "modeSelector": ".{mode}",
   "unit": "rem",
   "exclude": ["Primitives"],
-  "dtcg": "2025.10"
+  "dtcg": "legacy"
 }
 ```
 
 `"unit": "rem"` writes sizes, spacing, and text as rem with a 16px base; borders and shadows stay px. `exclude` leaves Figma collections out of the generated files, and tokens that pointed to them get their values. `tokens.json` keeps every collection.
 
-`"dtcg": "2025.10"` writes `tokens.dtcg.json` in the stable [DTCG 2025.10 format](https://www.designtokens.org/tr/2025.10/format/), which tools such as Style Dictionary read directly. `.`, `{`, and `}` in names become `_`. The format has no place for italics or text case, and an automatic line height becomes 1.2. The default, `legacy`, writes colors as strings.
+`tokens.dtcg.json` uses the stable [DTCG 2025.10 format](https://www.designtokens.org/tr/2025.10/format/), which tools such as Style Dictionary read directly. `.`, `{`, and `}` in names become `_`. The format has no place for italics or text case, and an automatic line height becomes 1.2. Set `"dtcg": "legacy"` for the 1.x format, which writes colors as strings.
 
 Find values written by hand that a token already holds. `scan` compares colors by value and lengths by value and CSS property, lists every token that fits, and changes nothing:
 
@@ -122,6 +122,20 @@ The Plugin exports styles next to variables. The `sync` command reads variables 
 
 In Sass, use `@include typography($typography-body)`. A style whose bound variables differ by mode switches with the mode. A style that shares its name with a variable becomes `--color-style-primary`. Gradients, images, blurs, and layered paints are skipped.
 
+## Upgrading To 2.0
+
+```bash
+npx figma-token@next migrate --dry-run
+npx figma-token@next migrate
+```
+
+`migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows, and lists what it cannot move. CSS, Tailwind, SCSS, and `theme.ts` output stays the same.
+
+- `tokens.dtcg.json` uses DTCG 2025.10. `"dtcg": "legacy"` keeps the old format.
+- `tokens.json` is `{ "version": 2, "tokens": [...] }`. The CLI reads both forms; versions before 1.5 read only the old one.
+- `sync` uses `figma-token.config.json` and has no `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, or `--mode-selector`.
+- Node.js 22 or later is required.
+
 ## Upgrading To 0.4
 
 Update the CLI before using a `tokens.json` from Plugin 0.4: older versions reject typography tokens. After a new Plugin export, `font/size/body` and `body/fontSize` become `--font-size-body` unless that name is taken, and opacity values above 1 are divided by 100. The CLI skipped 0.3 to share one version number with the Plugin.
@@ -134,21 +148,8 @@ Regenerate the files once; `--check` fails until you do. Tailwind font sizes mov
 
 `sync` reads variables from the Figma REST API, which needs an Enterprise plan. With a `figma-token.config.json` it updates `tokens.json` and the configured files, and keeps the styles already in `tokens.json`. Pass the credentials as `FIGMA_TOKEN` and `FIGMA_FILE_KEY`, or with `--figma-token` and `--file-key`; `--check` and `--dry-run` work as usual.
 
-The older options `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, and `--mode-selector` keep working in 1.x and go away in 2.0.
-
-## Preparing For 2.0
-
-The CLI prints a notice to stderr when a run depends on something 2.0 changes. Output and exit codes stay the same. `migrate` updates the config, `sync` commands in `package.json`, and GitHub Actions workflows so the generated files stay the same, and lists what it cannot move:
-
-```bash
-npx figma-token migrate --dry-run
-npx figma-token migrate
-```
-
-For Plugin usage and project-wide documentation, see <https://github.com/lee090626/Figma-Token-Exporter>.
-
 ## Compatibility
 
-Throughout 1.x, the same `tokens.json` gives the same token names, file names, and value formats, and commands, options, exit codes, and config fields keep their meaning. New token types may need a newer CLI, which then says so. A fix for a wrong value can change output and is listed in the release notes.
+Throughout 2.x, the same `tokens.json` gives the same token names, file names, and value formats, and commands, options, exit codes, and config fields keep their meaning. New token types may need a newer CLI, which then says so. A fix for a wrong value can change output and is listed in the release notes.
 
-Requires Node.js 20 or later.
+Requires Node.js 22 or later.

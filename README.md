@@ -72,13 +72,13 @@ npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
   "modeSelector": ".{mode}",
   "unit": "rem",
   "exclude": ["Primitives"],
-  "dtcg": "2025.10"
+  "dtcg": "legacy"
 }
 ```
 
 - `unit`: `rem`이면 크기, 간격, 글자를 16px 기준 rem으로 냅니다. 테두리와 그림자는 px로 둡니다. 기본값은 `px`입니다.
 - `exclude`: 생성 파일에서 뺄 Figma 컬렉션입니다. 뺀 변수를 참조하던 토큰은 실제 값을 갖습니다. `tokens.json`에는 그대로 남습니다.
-- `dtcg`: `2025.10`이면 `tokens.dtcg.json`을 [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) 표준 형식으로 냅니다. Style Dictionary 같은 도구가 바로 읽습니다. 이름에 든 `.`, `{`, `}`는 `_`로 바뀝니다. 표준에 자리가 없는 기울임, 대소문자 변환은 빠지고 줄 높이 "자동"은 1.2가 됩니다. 기본값은 색을 문자열로 쓰는 `legacy`입니다.
+- `dtcg`: `tokens.dtcg.json`은 [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) 표준 형식입니다. Style Dictionary 같은 도구가 바로 읽습니다. 이름에 든 `.`, `{`, `}`는 `_`로 바뀝니다. 표준에 자리가 없는 기울임, 대소문자 변환은 빠지고 줄 높이 "자동"은 1.2가 됩니다. `legacy`로 두면 1.x처럼 색을 문자열로 씁니다.
 
 코드에 직접 적은 값 가운데 토큰으로 바꿀 수 있는 곳은 `scan`이 알려 줍니다. 색은 값으로, 길이는 CSS 속성까지 보고 비교합니다. 코드는 고치지 않습니다.
 
@@ -145,14 +145,28 @@ Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 
 - 그라디언트, 이미지, 블러, 여러 색을 겹친 Style은 건너뜁니다. 대문자 변환은 나가지만 밑줄과 문단 간격은 나가지 않습니다.
 - 한글 이름의 Text style은 Tailwind에서 클래스로 쓸 수 있지만 `md:` 같은 variant는 붙지 않습니다.
 
-## 1.x에서 지키는 것
+## 2.x에서 지키는 것
 
 - 같은 `tokens.json`에서 나온 토큰 이름, 파일 이름, 값의 형식을 바꾸지 않습니다.
 - CLI 명령, 옵션, 종료 코드와 `figma-token.config.json`의 항목을 없애거나 뜻을 바꾸지 않습니다.
-- 1.x CLI는 이전 1.x Plugin이 만든 `tokens.json`을 읽습니다. 새 토큰 종류가 더해지면 CLI를 올려야 할 수 있고, 이때 CLI가 올리라고 알려줍니다.
+- 2.x CLI는 1.x Plugin이 만든 `tokens.json`도 읽습니다. 새 토큰 종류가 더해지면 CLI를 올려야 할 수 있고, 이때 CLI가 올리라고 알려줍니다.
 - 잘못된 값이 나오는 버그를 고칠 때는 출력이 달라질 수 있고, 릴리스 노트에 적습니다.
 
-0.6에서 1.0으로 올릴 때 토큰은 바뀌지 않습니다. CLI 메시지만 영어로 통일됩니다.
+## 2.0으로 올릴 때
+
+지금은 시험 버전입니다. 정식 버전은 1.x입니다.
+
+```bash
+npx figma-token@next migrate --dry-run   # 바뀔 내용 보기
+npx figma-token@next migrate
+```
+
+`migrate`가 설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고치고, 옮길 수 없는 명령은 알려 줍니다. CSS, Tailwind, SCSS, `theme.ts`는 달라지지 않습니다.
+
+- `tokens.dtcg.json`이 DTCG 2025.10 형식이 됩니다. `"dtcg": "legacy"`면 전과 같습니다.
+- `tokens.json`이 `{ "version": 2, "tokens": [...] }`가 됩니다. CLI는 둘 다 읽지만 1.5보다 낮은 CLI는 새 형식을 읽지 못합니다.
+- `sync`는 `figma-token.config.json`을 쓰고, `--input`, `--output`, `--snapshot`, `--format`, `--export-name`, `--mode-selector`는 없어졌습니다.
+- Node.js 22 이상이 필요합니다.
 
 ## 0.6으로 올릴 때
 
@@ -186,7 +200,7 @@ npx figma-token --check --out ./src/tokens
 
 ## Enterprise 사용자: REST API
 
-`FIGMA_TOKEN`, `FIGMA_FILE_KEY`를 셸 환경변수로 설정하거나 `--figma-token`, `--file-key` 옵션으로 넘깁니다. CLI는 `.env` 파일을 읽지 않습니다. 이 경로는 숨김 고급 `sync` 명령으로 유지됩니다. CLI 옵션은 환경변수보다 우선합니다.
+`FIGMA_TOKEN`, `FIGMA_FILE_KEY`를 셸 환경변수로 설정하거나 `--figma-token`, `--file-key` 옵션으로 넘깁니다. CLI는 `.env` 파일을 읽지 않습니다. CLI 옵션은 환경변수보다 우선합니다.
 
 ```bash
 npx figma-token sync            # tokens.json과 설정한 파일을 갱신
@@ -194,18 +208,7 @@ npx figma-token sync --check    # Figma와 다르면 종료 코드 1
 npx figma-token sync --dry-run
 ```
 
-`figma-token.config.json`이 있으면 그 설정을 씁니다. `--format`, `--output`, `--snapshot`, `--export-name`, `--input`, `--mode-selector`는 1.x에서 계속 동작하지만 2.0에서 없어집니다. `npx figma-token migrate`가 설정 파일로 옮깁니다.
-
-## 2.0 준비
-
-2.0에서 바뀌는 기능을 쓰면 CLI가 stderr에 알려 줍니다. 출력과 종료 코드는 그대로입니다.
-
-```bash
-npx figma-token migrate --dry-run   # 바뀔 내용 보기
-npx figma-token migrate
-```
-
-설정 파일, `package.json`의 `sync` 명령, GitHub Actions workflow를 고칩니다. 옮길 수 없는 명령은 고치지 않고 알려 줍니다. 생성되는 파일은 달라지지 않습니다. 무엇이 바뀌는지는 [로드맵](docs/roadmap.md)에 있습니다.
+`figma-token.config.json`의 설정을 쓰고, 없으면 기본값을 씁니다.
 
 ### CI drift check
 

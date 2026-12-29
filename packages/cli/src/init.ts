@@ -59,7 +59,9 @@ async function importHint({ out = "", files = [] }: Config, cwd: string): Promis
   return `Add this line to ${main.path.split(sep).join("/")}, ${place}:\n  ${line}`;
 }
 
-// The major version only, so fixes and new token types arrive without editing the workflow.
+/** The major version only, so fixes and new token types arrive without editing the workflow. npm has no such range for a prerelease. */
+export const pinFor = (version: string) => version.includes("-") ? version : version.split(".")[0];
+
 export const workflowFor = (version: string) => `name: Figma token check
 on: [pull_request]
 permissions:
@@ -70,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Fails when tokens.json changed but the generated files did not.
-      - run: npx --yes figma-token@${version.split(".")[0]} --check
+      - run: npx --yes figma-token@${pinFor(version)} --check
 `;
 
 export async function init({ ci = false, version, cwd = process.cwd() }: { ci?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {

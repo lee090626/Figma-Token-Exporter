@@ -2,6 +2,7 @@ import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promise
 import { basename, dirname, join, posix } from "node:path";
 import { renderTokensJson } from "@lee090626/core";
 import { configFileName, readConfig, type Config } from "./config.js";
+import { pinFor } from "./init.js";
 import { parsePluginTokens, tokenFileNames, type TokenFileName } from "./exportTokens.js";
 
 /** Where sync kept its state in 1.x. */
@@ -106,9 +107,6 @@ async function readCommandFiles(cwd: string): Promise<Array<{ path: string; text
   }
   return files;
 }
-
-/** A prerelease has no major range on npm, so it is pinned as it is. */
-const pinFor = (version: string) => version.includes("-") ? version : version.split(".")[0];
 
 /** Changes the config and workflows so that 2.0 gives the same files as 1.x. */
 export async function migrate({ dryRun = false, version, cwd = process.cwd() }: { dryRun?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {

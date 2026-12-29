@@ -302,7 +302,7 @@
           <summary>막혔을 때 도움말 <span style="font-weight: 400">· 3</span></summary>
           <details><summary>Figma Enterprise인데 Secrets는 어디서 등록하나요?</summary><p>GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret에서 <code>FIGMA_TOKEN</code>, <code>FIGMA_FILE_KEY</code>를 추가하세요.</p></details>
           <details><summary>FIGMA_FILE_KEY는 어디에 있나요?</summary><p>Figma 파일 주소 <code>figma.com/design/<b>여기</b>/파일이름</code>의 가운데 부분이에요.</p></details>
-          <details><summary>npx figma-token이 실행되지 않아요</summary><p>Node.js 20 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.</p></details>
+          <details><summary>npx figma-token이 실행되지 않아요</summary><p>Node.js 22 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.</p></details>
         </details>
         <p class="muted" style="font-size: 11px">진행 상황은 이 컴퓨터에 저장돼요. 다시 열어도 그대로예요.</p>
       </div>
@@ -552,7 +552,7 @@
       "/파일이름": "/file-name",
       "의 가운데 부분이에요.": ".",
       "npx figma-token이 실행되지 않아요": "npx figma-token does not run",
-      "Node.js 20 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.": "It needs Node.js 20 or later. Also check that you run it in your project root.",
+      "Node.js 22 이상이 필요해요. tokens.json이 명령을 실행하는 폴더(프로젝트 루트)에 있는지도 확인해 주세요.": "It needs Node.js 22 or later. Also check that you run it in your project root.",
       "진행 상황은 이 컴퓨터에 저장돼요. 다시 열어도 그대로예요.": "Your progress is saved on this computer.",
       "빠진 항목이 없어요": "Nothing was left out",
       "모든 Variables와 Style이 토큰으로 내보내져요.": "Every variable and style is exported as a token.",
@@ -700,9 +700,9 @@
       "    steps:",
       "      - uses: actions/checkout@v4",
       "      # Fails when tokens.json and the generated files differ. Uses figma-token.config.json.",
-      "      - run: npx --yes figma-token@1 --check",
+      "      - run: npx --yes figma-token@2 --check",
       "      # On Figma Enterprise, use this instead to compare with the live variables in Figma.",
-      "      # - run: npx --yes figma-token@1 sync --check --format variables-css --output ./src/tokens/variables.css",
+      "      # - run: npx --yes figma-token@2 sync --check",
       "      #   env:",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression, not a JS template
       "      #     FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}",
@@ -820,7 +820,7 @@
       boardJson = tokensJson;
       let tokens = [];
       try {
-        tokens = JSON.parse(tokensJson || "[]");
+        tokens = JSON.parse(tokensJson || "{}").tokens ?? [];
       } catch {
         tokens = [];
       }

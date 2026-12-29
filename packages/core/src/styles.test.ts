@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  isDesignTokenArray, normalizeFigmaVariables, renderCssVariables, renderDtcgJson, renderScssVariables, renderTailwindTheme, renderTheme, renderTokensJson, withoutCollections,
+  readVersionedTokens, normalizeFigmaVariables, renderCssVariables, renderDtcgJson, renderScssVariables, renderTailwindTheme, renderTheme, renderTokensJson, withoutCollections,
   type FigmaStyle
 } from "./index.js";
 
@@ -26,7 +26,7 @@ const paint = (name: string, extra = {}): FigmaStyle => ({ type: "PAINT", name, 
 function read(styles: FigmaStyle[]) {
   const skipped: string[] = [];
   const tokens = normalizeFigmaVariables({ variableCollections, variables, styles }, { onUnsupported: (name, reason) => skipped.push(`${reason} ${name}`) });
-  expect(isDesignTokenArray(JSON.parse(renderTokensJson(tokens)))).toBe(true);
+  expect(readVersionedTokens(JSON.parse(renderTokensJson(tokens)))).toEqual(tokens);
   const styleTokens = tokens.filter(({ collection }) => collection?.endsWith("styles"));
   return { tokens, styleTokens, skipped, css: renderCssVariables(tokens) };
 }
@@ -134,7 +134,7 @@ describe("styles that depend on two collections", () => {
 
   it("adds a value for each pair of modes", () => {
     const tokens = readBoth([both]);
-    expect(isDesignTokenArray(JSON.parse(renderTokensJson(tokens)))).toBe(true);
+    expect(readVersionedTokens(JSON.parse(renderTokensJson(tokens)))).toEqual(tokens);
     const css = `\n${renderCssVariables(tokens)}`;
     const [dark, light, desktop, mobile] = ["dark", "light", "desktop", "mobile"].map((mode) => `[data-theme~="${mode}"]`);
     expect(card(css, ":root")).toBe("0px 4px 20px -2px #ffffff");
