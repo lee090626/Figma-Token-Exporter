@@ -664,7 +664,7 @@ function assertUniqueNames(tokens: DesignToken[], nameFor: (token: DesignToken) 
 export const defaultModeSelector = '[data-theme~="{mode}"]';
 
 export interface CssOptions {
-  /** Selector for each mode's block; "{mode}" becomes the mode key. */
+  /** Selector or "@media" query for each mode's block; "{mode}" becomes the mode key. */
   modeSelector?: string;
 }
 
@@ -682,12 +682,20 @@ function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignT
     return `  ${nameFor(token)}: ${target ? `var(${nameFor(target)})` : formatValue(token, value)};`;
   };
   const block = (selector: string, lines: string[]) => `${selector} {\n${lines.join("\n")}\n}\n`;
+  const modeBlock = (key: string, lines: string[]) => {
+    if (!modeSelector.trim().startsWith("@media")) return block(selectorFor(modeSelector, key), lines);
+    // Systems only report light and dark, so other modes, such as "compact", still need an attribute.
+    const scheme = /^(light|dark)(-mode|-theme)?$/.exec(key)?.[1];
+    const isScheme = modeSelector.includes("prefers-color-scheme");
+    if (isScheme && !scheme) return block(selectorFor(defaultModeSelector, key), lines);
+    return block(modeSelector.trim().replaceAll("{mode}", () => isScheme && scheme ? scheme : key), ["  :root {", ...lines.map((text) => `  ${text}`), "  }"]);
+  };
   const blocks = [block(root, tokens.map((token) => line(token, token)))];
 
   for (const [key, group] of groupByMode(tokens)) {
     // var() is computed where it is declared, so tokens that only point to a switched token must be declared again here.
     // Without this, a nested element with its own mode would inherit the outer mode's value.
-    blocks.push(block(selectorFor(modeSelector, key), [...group].map(([token, value]) => line(token, value))));
+    blocks.push(modeBlock(key, [...group].map(([token, value]) => line(token, value))));
   }
   return blocks.join("\n");
 }

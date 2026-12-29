@@ -79,6 +79,21 @@ describe("plugin UI", () => {
     expect(ui.$("view-tokens").hidden).toBe(false);
   });
 
+  it("copies tokens.json and keeps it as the baseline", () => {
+    const ui = openUi();
+    const message = exportsMessage(ui.lastSent("ui-ready")?.requestId);
+    ui.receive(message);
+    let copied = "";
+    ui.window.document.execCommand = () => {
+      copied = ui.window.document.querySelector("textarea")?.value ?? "";
+      return true;
+    };
+    ui.$("copyTokens").click();
+    expect(copied).toBe(message.files["tokens.json"]);
+    expect(ui.lastSent("save-baseline")?.tokens).toBe(copied);
+    expect([...ui.$("individualDownloads").children].map((button) => button.textContent)).toContain("tokens.json");
+  });
+
   it("opens every view from its menu button", () => {
     const ui = openUi();
     ui.receive(exportsMessage(ui.lastSent("ui-ready")?.requestId));

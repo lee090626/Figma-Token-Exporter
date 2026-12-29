@@ -1,0 +1,106 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readConfig } from "./config.js";
+import { detectConfig, init } from "./init.js";
+import { paste } from "./paste.js";
+import { runDefaultWorkflow } from "./runDefaultWorkflow.js";
+
+let cwd: string;
+beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), "figma-token-project-")); });
+afterEach(() => rm(cwd, { recursive: true, force: true }));
+
+const write = (name: string, value: unknown) => writeFile(join(cwd, name), typeof value === "string" ? value : JSON.stringify(value));
+const token = (name: string, value: number) => ({ name, path: name.split("/"), type: "spacing", value });
+const silent = () => undefined;
+
+describe("config file", () => {
+  it("sets input, folder, files, and selector, and flags win over it", async () => {
+    await write("figma-token.config.json", { input: "design/tokens.json", out: "src/tokens", files: ["variables.css"] });
+    await mkdir(join(cwd, "design"));
+    await write("design/tokens.json", [token("spacing/base", 8)]);
+
+    await runDefaultWorkflow(undefined, {}, cwd);
+    expect(await readdir(join(cwd, "src/tokens"))).toEqual(["variables.css"]);
+    await expect(runDefaultWorkflow(undefined, { check: true }, cwd)).resolves.toBe(0);
+
+    await runDefaultWorkflow(undefined, { out: "other", only: "theme.ts" }, cwd);
+    expect(await readdir(join(cwd, "other"))).toEqual(["theme.ts"]);
+  });
+
+  it("rejects unknown keys, wrong values, and broken JSON", async () => {
+    await write("figma-token.config.json", { output: "src" });
+    await expect(readConfig(cwd)).rejects.toThrow("Unknown option in figma-token.config.json: output");
+    await write("figma-token.config.json", { files: ["nope.css"] });
+    await expect(readConfig(cwd)).rejects.toThrow("Unknown token file: nope.css");
+    await write("figma-token.config.json", { out: 3 });
+    await expect(readConfig(cwd)).rejects.toThrow("must be a non-empty string");
+    await write("figma-token.config.json", "{");
+    await expect(readConfig(cwd)).rejects.toThrow("Invalid JSON");
+  });
+
+  it("names the configured input when it is missing", async () => {
+    await write("figma-token.config.json", { input: "design/tokens.json" });
+    await expect(runDefaultWorkflow(undefined, {}, cwd)).rejects.toThrow("Expected token file: ./design/tokens.json");
+  });
+});
+
+describe("init", () => {
+  it("picks files from the project's packages", async () => {
+    expect((await detectConfig(cwd)).files).toEqual(["variables.css"]);
+    await write("package.json", { dependencies: { "@emotion/react": "11" }, devDependencies: { tailwindcss: "4", sass: "1" } });
+    await write("components.json", {});
+    await mkdir(join(cwd, "src"));
+    expect(await detectConfig(cwd)).toEqual({ input: "tokens.json", out: "src/tokens", files: ["tailwind.css", "tokens.scss", "theme.ts"], modeSelector: ".{mode}" });
+  });
+
+  it("does not pick tailwind.css for version 3, which has no @theme", async () => {
+    await write("package.json", { devDependencies: { tailwindcss: "^3.4.0" } });
+    expect((await detectConfig(cwd)).files).toEqual(["variables.css"]);
+  });
+
+  it("writes a config the CLI can read and never replaces existing files", async () => {
+    await init({ ci: true, version: "1.2.3", cwd }, silent);
+    expect(await readConfig(cwd)).toEqual({ input: "tokens.json", out: "tokens", files: ["variables.css"] });
+    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1.2.3 --check");
+
+    await write("figma-token.config.json", { out: "mine" });
+    await init({ ci: true, version: "9.9.9", cwd }, silent);
+    expect(await readConfig(cwd)).toEqual({ out: "mine" });
+    expect(await readFile(join(cwd, ".github/workflows/figma-token.yml"), "utf8")).toContain("figma-token@1.2.3 --check");
+  });
+});
+
+describe("paste", () => {
+  it("saves the clipboard, reports changes, and generates files", async () => {
+    await write("figma-token.config.json", { out: "src/tokens", files: ["variables.css"] });
+    await write("tokens.json", [token("spacing/base", 8), token("spacing/old", 1)]);
+    const logs: string[] = [];
+    const clipboard = async () => `\uFEFF${JSON.stringify([token("spacing/base", 10), token("spacing/간격", 2)])}\r\n`;
+
+    await paste({ dryRun: true, cwd }, clipboard, (line) => logs.push(line));
+    expect(logs).toEqual(["3 token(s) changed:", "- changed spacing/base", "- removed spacing/old", "- added spacing/간격"]);
+    expect(await readFile(join(cwd, "tokens.json"), "utf8")).toContain("spacing/old");
+
+    await paste({ cwd }, clipboard, silent);
+    expect(await readFile(join(cwd, "src/tokens/variables.css"), "utf8")).toContain("--spacing-간격: 2px;");
+    await expect(runDefaultWorkflow(undefined, { check: true }, cwd)).resolves.toBe(0);
+  });
+
+  it("does not replace a tokens.json that another tool wrote", async () => {
+    const other = JSON.stringify({ color: { brand: { $value: "#fff" } } });
+    await write("tokens.json", other);
+    await expect(paste({ cwd }, async () => JSON.stringify([token("spacing/md", 8)]), silent)).rejects.toThrow("was not made by the Figma Plugin");
+    expect(await readFile(join(cwd, "tokens.json"), "utf8")).toBe(other);
+  });
+
+  it("keeps the current file when the clipboard holds something else or cannot be exported", async () => {
+    await write("tokens.json", [token("spacing/base", 8)]);
+    const before = await readFile(join(cwd, "tokens.json"), "utf8");
+    for (const [text, message] of [["hello", "does not hold tokens"], ["[]", "holds no tokens"], [JSON.stringify([token("spacing/a b", 1), token("spacing/a-b", 2)]), "Duplicate theme path"]]) {
+      await expect(paste({ cwd }, async () => text, silent)).rejects.toThrow(message);
+    }
+    expect(await readFile(join(cwd, "tokens.json"), "utf8")).toBe(before);
+  });
+});

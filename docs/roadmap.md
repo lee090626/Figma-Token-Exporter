@@ -33,12 +33,35 @@ CLI와 Plugin의 버전을 하나로 맞춘다. CLI는 0.3을 건너뛴다.
 
 Figma에서 변수를 직접 연결해 확인한 단위(2026-12-29): opacity `50`은 50%, `0.5`는 0.5%로 적용된다. 줄 높이와 자간 숫자는 px다.
 
-## 0.4 다음 후보
+## 0.5.0: 옮기고 설정하는 일이 한 번으로 끝난다
 
-- 글꼴·크기·줄 높이를 묶은 Text style 내보내기
-- shadow 같은 Effect style 내보내기
+| 막히던 점 | 바뀐 동작 |
+|---|---|
+| Plugin에서 받은 파일을 프로젝트로 옮긴 뒤 다시 실행함 | Plugin에서 복사하고 `npx figma-token paste` |
+| 실행할 때마다 `--out`, `--only`를 똑같이 적고 CI에도 또 적음 | `figma-token.config.json`을 한 번만 작성 |
+| 어떤 파일을 골라야 하는지 모름 | `npx figma-token init`이 Tailwind, Sass 등을 보고 설정 |
+| 시스템 다크 모드를 따라갈 수 없음 | `--mode-selector`에 `@media (prefers-color-scheme: {mode})` 사용 |
 
-둘 다 Variables가 아니라 Style이라 읽는 방법이 다르다. 0.4.0을 쓰는 사람의 요청을 보고 순서를 정한다.
+## 0.6.0: Variables만으로 만들지 않은 파일도 된다
+
+| 막히던 점 | 바뀐 동작 |
+|---|---|
+| Color style로 만든 색이 빠짐 | 단색 Color style을 색 토큰으로 출력 |
+| 글자 크기·굵기·줄 높이를 하나씩 조합해야 함 | Text style을 `typography` 토큰 하나로 출력 |
+| 그림자를 손으로 옮김 | Effect style의 그림자를 `shadow` 토큰으로 출력 |
+| Style이 Variables와 이름이 같으면 겹침 | Style 쪽 이름만 바꿔 함께 출력 |
+
+Style에 연결된 변수가 라이트·다크마다 다르면 그림자와 글자 토큰도 mode별로 나간다.
+
+## 1.0.0: 믿고 의존할 수 있다
+
+| 막히던 점 | 바뀐 동작 |
+|---|---|
+| Plugin이 한국어뿐임 | 영어와 한국어, Figma를 쓰는 환경의 언어로 시작 |
+| CLI 메시지에 한국어와 영어가 섞임 | 영어로 통일 |
+| 업데이트로 토큰 이름이 바뀔 수 있음 | 1.x에서는 토큰 이름, 파일 이름, 옵션, `tokens.json` 형식을 깨지 않음 |
+
+1.0.0을 내는 조건: 실제 앱 저장소의 복사본에서 설정, 붙여넣기, 빌드, 디자인 변경, CI 검사까지 손으로 고치는 단계 없이 통과한다.
 
 ## 조건부: Plugin에서 GitHub PR 만들기
 

@@ -16,7 +16,7 @@ import {
 import { writeFilesAtomically } from "./writeFiles.js";
 
 export const tokenFileNames = ["tokens.json", "theme.ts", "variables.css", "tokens.scss", "tailwind.css", "tokens.dtcg.json"] as const;
-type TokenFileName = (typeof tokenFileNames)[number];
+export type TokenFileName = (typeof tokenFileNames)[number];
 type TokenFiles = Partial<Record<TokenFileName, string>>;
 
 export interface ExportTokensOptions {
@@ -63,19 +63,29 @@ async function readPluginTokens(input: string): Promise<{ inputPath: string; tok
   }
   if (inputStat.isDirectory()) throw new Error(`Input path is a directory: ${inputPath}`);
 
-  let raw: unknown;
+  let text: string;
   try {
-    raw = JSON.parse(await readFile(inputPath, "utf8"));
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new Error(`Invalid JSON: ${inputPath}`);
+    text = await readFile(inputPath, "utf8");
+  } catch {
     throw new Error(`Cannot read input file: ${inputPath}`);
   }
-  if (isDesignTokenArray(raw)) return { inputPath, tokens: raw };
+  return { inputPath, tokens: parsePluginTokens(text, inputPath) };
+}
+
+/** Reads the text of a Plugin tokens.json. source names where it came from in errors. */
+export function parsePluginTokens(text: string, source: string): DesignToken[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`Invalid JSON: ${source}`);
+  }
+  if (isDesignTokenArray(raw)) return raw;
   const legacy = upgradeLegacyTokens(raw);
   const unknownType = legacy ? undefined : unknownTokenType(raw);
-  if (unknownType) throw new Error(`Unknown token type "${unknownType}" in ${inputPath}\nUpdate the CLI: npm install -D figma-token@latest`);
-  if (!legacy) throw new Error(`Unsupported input: expected Plugin tokens.json: ${inputPath}`);
-  return { inputPath, tokens: legacy };
+  if (unknownType) throw new Error(`Unknown token type "${unknownType}" in ${source}\nUpdate the CLI: npm install -D figma-token@latest`);
+  if (!legacy) throw new Error(`Unsupported input: expected Plugin tokens.json: ${source}`);
+  return legacy;
 }
 
 const renderers: Record<TokenFileName, (tokens: DesignToken[], modeSelector?: string) => string> = {
@@ -87,7 +97,7 @@ const renderers: Record<TokenFileName, (tokens: DesignToken[], modeSelector?: st
   "tokens.dtcg.json": (tokens) => renderDtcgJson(tokens)
 };
 
-const renderTokenFiles = (tokens: DesignToken[], { modeSelector, only = [...tokenFileNames] }: ExportTokensOptions): TokenFiles =>
+export const renderTokenFiles = (tokens: DesignToken[], { modeSelector, only = [...tokenFileNames] }: ExportTokensOptions): TokenFiles =>
   Object.fromEntries(only.map((name) => [name, renderers[name](tokens, modeSelector)]));
 
 const entriesOf = (files: TokenFiles) => Object.entries(files) as Array<[TokenFileName, string]>;

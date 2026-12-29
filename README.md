@@ -50,6 +50,26 @@ Phase 1 export:
 
 ```bash
 npm install -D figma-token
+npx figma-token init --ci   # 설정 파일과 GitHub Actions 검사 만들기 (처음 한 번)
+npx figma-token paste       # Plugin에서 "토큰 복사"를 누른 뒤 실행
+```
+
+`init`은 `package.json`을 보고 Tailwind, Sass, CSS-in-JS에 맞는 파일을 고릅니다. `paste`는 바뀐 토큰을 보여 주고 `tokens.json`을 저장한 뒤 코드 파일을 만듭니다. `--dry-run`을 붙이면 보여 주기만 합니다.
+
+설정은 `figma-token.config.json`에 저장되고 모든 실행과 `--check`에 적용됩니다. 명령줄 옵션이 설정보다 우선합니다.
+
+```json
+{
+  "input": "tokens.json",
+  "out": "src/tokens",
+  "files": ["tailwind.css"],
+  "modeSelector": ".{mode}"
+}
+```
+
+파일을 직접 받아 쓸 수도 있습니다.
+
+```bash
 npx figma-token
 npx figma-token --check
 npx figma-token --dry-run
@@ -73,6 +93,7 @@ npx figma-token ./figma-export.json
 
 - 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 함께 씁니다.
 - `.dark` 클래스를 쓰는 프로젝트는 CLI에서 선택자를 바꿉니다: `npx figma-token --mode-selector '.{mode}'`. `--check`에도 같은 옵션을 붙이세요.
+- 시스템 설정을 따르려면 선택자로 `@media (prefers-color-scheme: {mode})`를 씁니다. 라이트·다크가 아닌 mode는 계속 `data-theme`으로 바꿉니다.
 - `theme.ts`는 `themeModes`를, `tokens.scss`는 `$token-modes` map을 추가로 내보냅니다. `tokens.dtcg.json`은 `$extensions["figma-token"].modes`에 담습니다.
 - alias는 CSS·Tailwind에서 `var(--…)`, DTCG에서 `{path}`로 나갑니다. SCSS와 `theme.ts`에는 최종 값을 씁니다.
 - 테마가 여러 개면 같은 요소에 함께 적으세요. mode마다 다른 테마의 토큰을 가리키는 값은 안쪽 요소에서 한 테마만 바꾸면 따라가지 않습니다.

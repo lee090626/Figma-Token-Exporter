@@ -1,0 +1,72 @@
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { configFileName, type Config } from "./config.js";
+
+const exists = (path: string) => access(path).then(() => true, () => false);
+
+async function readDependencies(cwd: string): Promise<Map<string, string>> {
+  try {
+    const { dependencies, devDependencies } = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+    return new Map(Object.entries({ ...dependencies, ...devDependencies }).map(([name, range]) => [name, String(range)]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Picks the files the project's styling tools can use. */
+export async function detectConfig(cwd: string): Promise<Config> {
+  const packages = await readDependencies(cwd);
+  const files: Config["files"] = [];
+  // tailwind.css uses @theme, which came with version 4. A range without a number, such as "latest", means a newer version.
+  const tailwindMajor = packages.has("tailwindcss") ? Number(/\d+/.exec(packages.get("tailwindcss") ?? "")?.[0] ?? 4) : 0;
+  if (tailwindMajor >= 4) files.push("tailwind.css");
+  else if (!packages.has("react-native")) files.push("variables.css");
+  if (packages.has("sass") || packages.has("sass-embedded")) files.push("tokens.scss");
+  if (["styled-components", "@emotion/react", "@emotion/styled", "@vanilla-extract/css", "react-native"].some((name) => packages.has(name))) files.push("theme.ts");
+
+  const inSource = await exists(join(cwd, "src"));
+  // components.json belongs to shadcn/ui, which switches themes with a ".dark" class.
+  const usesClass = await exists(join(cwd, "components.json"));
+  return {
+    input: "tokens.json",
+    out: inSource ? "src/tokens" : "tokens",
+    files,
+    ...(usesClass ? { modeSelector: ".{mode}" } : {})
+  };
+}
+
+export const workflowFor = (version: string) => `name: Figma token check
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  figma-token:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Fails when tokens.json changed but the generated files did not.
+      - run: npx --yes figma-token@${version} --check
+`;
+
+export async function init({ ci = false, version, cwd = process.cwd() }: { ci?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {
+  const configPath = join(cwd, configFileName);
+  if (await exists(configPath)) {
+    log(`${configFileName} already exists, so it was left as it is.`);
+  } else {
+    const config = await detectConfig(cwd);
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx" });
+    log(`Created ${configFileName}: ${config.files?.join(", ")} in ${config.out}`);
+    if (config.files?.includes("tailwind.css")) log(`Import ${config.out}/tailwind.css after "tailwindcss" in your main CSS file.`);
+  }
+  if (ci) {
+    const workflowPath = join(cwd, ".github", "workflows", "figma-token.yml");
+    if (await exists(workflowPath)) {
+      log(".github/workflows/figma-token.yml already exists, so it was left as it is.");
+    } else {
+      await mkdir(dirname(workflowPath), { recursive: true });
+      await writeFile(workflowPath, workflowFor(version), { flag: "wx" });
+      log("Created .github/workflows/figma-token.yml");
+    }
+  }
+  log("Next: copy tokens in the Figma Plugin, then run: npx figma-token paste");
+}
