@@ -301,16 +301,19 @@ function aliasPath(value: unknown, variables: RecordValue, classified: Classifie
   return classified.get(variables[value.id])?.path.join("/");
 }
 
+// Figma stores 32-bit floats, so 0.4 arrives as 0.4000000059604645. Seven digits is all such a number holds.
+const dropFloatNoise = (value: number) => Math.fround(value) === value ? Number(value.toPrecision(7)) : value;
+
 function normalizeValue(value: unknown, type: TokenType): number | ColorValue | undefined {
   if (type === "color" && isRecord(value) && ["r", "g", "b"].every((key) => isFiniteNumber(value[key])) && (value.a === undefined || isFiniteNumber(value.a))) {
     return {
       r: clamp(0, to255(value.r as number), 255),
       g: clamp(0, to255(value.g as number), 255),
       b: clamp(0, to255(value.b as number), 255),
-      a: clamp(0, typeof value.a === "number" ? value.a : 1, 1)
+      a: clamp(0, typeof value.a === "number" ? dropFloatNoise(value.a) : 1, 1)
     };
   }
-  if (type !== "color" && isFiniteNumber(value)) return value;
+  if (type !== "color" && isFiniteNumber(value)) return Number.isInteger(value) ? value : dropFloatNoise(value);
   return undefined;
 }
 
