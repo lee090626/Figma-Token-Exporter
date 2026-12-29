@@ -22,6 +22,7 @@ export interface ExportTokensOptions {
   input: string;
   output?: string;
   dryRun?: boolean;
+  modeSelector?: string;
 }
 
 export function defaultOutputDirectory(cwd = process.cwd()): string {
@@ -64,13 +65,13 @@ async function readPluginTokens(input: string): Promise<{ inputPath: string; tok
   return { inputPath, tokens: legacy };
 }
 
-function renderTokenFiles(tokens: DesignToken[]): TokenFiles {
+function renderTokenFiles(tokens: DesignToken[], modeSelector?: string): TokenFiles {
   return {
     "tokens.json": renderTokensJson(tokens),
     "theme.ts": renderTheme(tokens),
-    "variables.css": renderCssVariables(tokens),
+    "variables.css": renderCssVariables(tokens, { modeSelector }),
     "tokens.scss": renderScssVariables(tokens),
-    "tailwind.css": renderTailwindTheme(tokens),
+    "tailwind.css": renderTailwindTheme(tokens, { modeSelector }),
     "tokens.dtcg.json": renderDtcgJson(tokens)
   };
 }
@@ -80,7 +81,7 @@ async function prepareTokenFiles(options: ExportTokensOptions): Promise<Prepared
   return {
     inputPath,
     outputPath: resolveOutputDirectory(options.output),
-    files: renderTokenFiles(tokens)
+    files: renderTokenFiles(tokens, options.modeSelector)
   };
 }
 

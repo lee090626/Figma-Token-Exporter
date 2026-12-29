@@ -23,19 +23,20 @@ export interface SyncOptions {
   exportName: string;
   dryRun: boolean;
   check?: boolean;
+  modeSelector?: string;
   figmaToken?: string;
   fileKey?: string;
 }
 
 type SyncFormat = SyncOptions["format"];
-type TokenRenderer = (tokens: DesignToken[], exportName: string) => string;
+type TokenRenderer = (tokens: DesignToken[], options: SyncOptions) => string;
 
 const renderers: Record<SyncFormat, TokenRenderer> = {
   "tokens-json": (tokens) => renderTokensJson(tokens),
-  "theme-ts": (tokens, exportName) => renderTheme(tokens, exportName),
-  "variables-css": (tokens) => renderCssVariables(tokens),
+  "theme-ts": (tokens, { exportName }) => renderTheme(tokens, exportName),
+  "variables-css": (tokens, { modeSelector }) => renderCssVariables(tokens, { modeSelector }),
   "tokens-scss": (tokens) => renderScssVariables(tokens),
-  "tailwind-css": (tokens) => renderTailwindTheme(tokens),
+  "tailwind-css": (tokens, { modeSelector }) => renderTailwindTheme(tokens, { modeSelector }),
   "tokens-dtcg-json": (tokens) => renderDtcgJson(tokens)
 };
 
@@ -67,7 +68,7 @@ async function save(files: Array<{ path: string; contents: string }>): Promise<v
 }
 
 function render(tokens: DesignToken[], options: SyncOptions): string {
-  return renderers[options.format](tokens, options.exportName);
+  return renderers[options.format](tokens, options);
 }
 
 function skippedMessage(name: string, reason: "unclassified-float" | "unsupported-type", collection?: string): string {
@@ -122,6 +123,16 @@ async function writeStepSummary(status: string, fix: string | undefined, diffs: 
   await appendFile(path, lines.join("\n"));
 }
 
+// Repeats every option that changes the output, so running it makes the check pass.
+function fixCommand({ input, format, output, exportName, modeSelector }: SyncOptions): string {
+  const quote = (value: string) => /^[\w./:@=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+  return [
+    `npx figma-token sync${input ? ` --input ${quote(input)}` : ""} --format ${format} --output ${quote(output)}`,
+    ...(exportName === "theme" ? [] : [`--export-name ${quote(exportName)}`]),
+    ...(modeSelector === undefined ? [] : [`--mode-selector ${quote(modeSelector)}`])
+  ].join(" ");
+}
+
 export async function sync(options: SyncOptions, log = console.log, warn = console.warn): Promise<0 | 1 | undefined> {
   if (options.check && options.dryRun) throw new Error("--check와 --dry-run은 함께 사용할 수 없습니다. 하나만 사용하세요.");
   if (!options.input && (!options.figmaToken || !options.fileKey)) throw new Error("--input 또는 FIGMA_TOKEN과 FIGMA_FILE_KEY가 필요합니다.");
@@ -132,7 +143,7 @@ export async function sync(options: SyncOptions, log = console.log, warn = conso
     const output = await readOutput(options.output);
     const upToDate = output === render(current, options);
     const status = upToDate ? `✓ Up to date with Figma: ${options.output}` : `Out of date with Figma: ${options.output} (${output === undefined ? "missing" : "changed"})`;
-    const fix = `npx figma-token sync --format ${options.format} --output ${options.output}`;
+    const fix = fixCommand(options);
     log(status);
     if (!upToDate) log(`Fix: ${fix}`);
     await writeStepSummary(status, upToDate ? undefined : fix, diffTokens(snapshot, current));

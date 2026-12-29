@@ -2,7 +2,23 @@
 
 Figma Plugin에서 현재 파일의 Variables를 읽어 개발자가 바로 쓰는 코드 파일로 다운로드합니다. 토큰 생성/편집/저장소 동기화는 하지 않는 lightweight exporter입니다.
 
-Figma에서 바뀐 토큰이 코드에 반영되지 않았으면 PR 단계에서 막습니다.
+라이트/다크 같은 mode와 변수 사이의 참조를 그대로 유지합니다.
+
+```css
+:root {
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-bg: var(--color-white);
+}
+
+[data-theme~="dark"] {
+  --color-bg: var(--color-black);
+}
+```
+
+앞으로의 계획은 [로드맵](docs/roadmap.md)에 있습니다.
+
+Figma Enterprise에서는 Figma에서 바뀐 토큰이 코드에 반영되지 않았을 때 PR 단계에서 막을 수도 있습니다.
 
 ```bash
 npx figma-token sync --check --format variables-css --output ./src/tokens/variables.css
@@ -52,6 +68,23 @@ npx figma-token ./figma-export.json
 
 터미널이나 Personal Access Token은 필요하지 않습니다.
 
+## Mode와 alias
+
+- 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 함께 씁니다.
+- `.dark` 클래스를 쓰는 프로젝트는 CLI에서 선택자를 바꿉니다: `npx figma-token --mode-selector '.{mode}'`. `--check`에도 같은 옵션을 붙이세요.
+- `theme.ts`는 `themeModes`를, `tokens.scss`는 `$token-modes` map을 추가로 내보냅니다. `tokens.dtcg.json`은 `$extensions["figma-token"].modes`에 담습니다.
+- alias는 CSS·Tailwind에서 `var(--…)`, DTCG에서 `{path}`로 나갑니다. SCSS와 `theme.ts`에는 최종 값을 씁니다.
+- 테마가 여러 개면 같은 요소에 함께 적으세요. mode마다 다른 테마의 토큰을 가리키는 값은 안쪽 요소에서 한 테마만 바꾸면 따라가지 않습니다.
+- 여러 컬렉션에 같은 이름이 있으면 `--color-mobile-bg`처럼 컬렉션 이름을 붙여 구분합니다.
+- 라이브러리 변수를 가리키는 alias는 라이브러리의 기본 mode 값으로 나갑니다. 라이브러리 변수 자체는 라이브러리 파일에서 내보내세요.
+
+## 0.1에서 올릴 때
+
+- 출력이 달라지므로 파일을 한 번 다시 생성하세요. 그전까지 `--check`가 실패합니다.
+- `tailwind.css`의 글자 크기 변수가 `--font-size-*`에서 `--text-*`로 바뀌었습니다.
+- `Space/400`처럼 전에 빠지거나 컬렉션 이름으로 분류되던 숫자의 타입과 변수 이름이 달라질 수 있습니다.
+- 0.1.3의 `sync --check`는 검사하지 않고 파일을 덮어씁니다. CI에서 쓰고 있다면 꼭 올리세요.
+
 ## 개발자 자동화: CLI
 
 Plugin은 ZIP 또는 6개 포맷을 직접 다운로드할 수 있습니다. CLI는 Plugin의 `tokens.json`을 프로젝트의 정해진 폴더에 적용하고 최신 상태를 확인할 때 사용하는 선택 도구입니다.
@@ -60,6 +93,8 @@ Plugin은 ZIP 또는 6개 포맷을 직접 다운로드할 수 있습니다. CLI
 npx figma-token --out ./src/tokens
 npx figma-token --check --out ./src/tokens
 ```
+
+`tokens.json`을 저장소에 커밋하고 CI에서 `--check`를 실행하면, `tokens.json`과 생성 파일이 어긋난 PR을 막습니다. 요금제나 Figma 토큰이 필요 없습니다. Figma에서만 바뀌고 `tokens.json`을 새로 받지 않은 경우는 알 수 없습니다.
 
 ## Enterprise 사용자: REST API
 
@@ -98,8 +133,8 @@ jobs:
 
 `tokens-json`은 normalized token 배열을, 나머지 포맷은 이 배열만 입력으로 변환합니다. `--dry-run`은 입력과 snapshot을 읽고 diff를 출력하지만 파일은 쓰지 않습니다.
 
-Phase 1 지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontSize`, `opacity`입니다. Figma `FLOAT` 변수는 이름의 첫 경로 segment로 타입을 판정합니다. 예: `spacing/small`, `borderWidth/thin`, `fontSize/body`. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
+Phase 1 지원 타입은 `color`, `spacing`, `radius`, `borderWidth`, `size`, `fontSize`, `opacity`입니다. Figma `FLOAT` 변수의 타입은 이름의 첫 경로(`spacing/small`, `fontSize/body`), 변수의 scope, 흔한 이름(`space`, `gap`, `padding`, `radii` 등), 컬렉션 이름 순서로 판정합니다. 그 외 타입은 export하지 않고 skip 로그만 남깁니다.
 
-REST API에는 Enterprise 조직의 Full seat, file 접근 권한과 `file_variables:read` scope가 필요합니다. 일반 사용자는 Plugin 방식을 사용합니다. Phase 1은 default mode 하나만 export하고 alias는 최종 값으로 치환합니다. Alias target에 선택된 mode 값이 없으면 다른 mode로 대체하지 않고 skip하며 warning을 출력합니다.
+REST API에는 Enterprise 조직의 Full seat, file 접근 권한과 `file_variables:read` scope가 필요합니다. 일반 사용자는 Plugin 방식을 사용합니다. Alias target에 선택된 mode 값이 없으면 다른 mode로 대체하지 않고 skip하며 warning을 출력합니다.
 
-Android/iOS export, typography/shadow/fontWeight/lineHeight, multi-mode 분기, alias 참조 유지, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.
+Android/iOS export, typography/shadow/fontWeight/lineHeight, 토큰 편집 UI, GitHub/원격 저장소 동기화는 범위에서 제외합니다.

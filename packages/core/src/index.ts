@@ -7,13 +7,25 @@ export interface ColorValue {
   a: number;
 }
 
+export interface TokenModeValue {
+  name: string;
+  value: number | ColorValue;
+  /** See DesignToken.alias. */
+  alias?: string;
+}
+
 export interface DesignToken {
   name: string;
   path: string[];
   type: TokenType;
+  /** Resolved value in the default mode, even when alias is set. */
   value: number | ColorValue;
+  /** Path (joined with "/") of the token this one points to in the default mode. The target may be missing from the export. */
+  alias?: string;
   collection?: string;
   mode?: string;
+  /** Values in the collection's other modes. Absent when the collection has one mode. */
+  modes?: TokenModeValue[];
   description?: string;
 }
 
@@ -49,6 +61,12 @@ const isColorValue = (value: unknown): value is ColorValue =>
 const isTokenValue = (type: unknown, value: unknown): boolean =>
   type === "color" ? isColorValue(value) : isFiniteNumber(value);
 
+const isOptionalString = (value: unknown) => value === undefined || typeof value === "string";
+
+const isModeValueArray = (type: unknown, value: unknown): boolean =>
+  Array.isArray(value) && value.every((mode) =>
+    isRecord(mode) && typeof mode.name === "string" && isTokenValue(type, mode.value) && isOptionalString(mode.alias));
+
 // Path parts repeat across tokens and output formats. Callers must not modify a cached array.
 const memoize = <T>(compute: (value: string) => T) => {
   const cache = new Map<string, T>();
@@ -68,7 +86,7 @@ const words = memoize((value): readonly string[] => value
   .replace(/(^|[^A-Za-z0-9])-([0-9])/g, "$1 negative $2")
   .replace(/([0-9])\.([0-9])/g, "$1 dot $2")
   .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-  .match(/[A-Za-z0-9]+/g) ?? []);
+  .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
 
 export function isDesignTokenArray(value: unknown): value is DesignToken[] {
   return Array.isArray(value) && value.every((token) =>
@@ -76,7 +94,9 @@ export function isDesignTokenArray(value: unknown): value is DesignToken[] {
     typeof token.name === "string" &&
     Array.isArray(token.path) && token.path.length > 0 && token.path.every((part) => typeof part === "string") &&
     supportedTypes.includes(token.type as TokenType) &&
-    isTokenValue(token.type, token.value)
+    isTokenValue(token.type, token.value) &&
+    isOptionalString(token.alias) && isOptionalString(token.mode) &&
+    (token.modes === undefined || isModeValueArray(token.type, token.modes))
   );
 }
 
@@ -91,6 +111,37 @@ const tokenTypeFromName = (name: string, resolvedType: unknown): TokenType | und
   if (first === "fontsize") return "fontSize";
   if (first === "opacity") return "opacity";
   return undefined;
+};
+
+const typeByScope: Record<string, TokenType> = {
+  CORNER_RADIUS: "radius",
+  GAP: "spacing",
+  WIDTH_HEIGHT: "size",
+  STROKE_FLOAT: "borderWidth",
+  OPACITY: "opacity",
+  FONT_SIZE: "fontSize"
+};
+
+// Scopes say where Figma lets the variable be used, so they decide only when every scope means the same type.
+const tokenTypeFromScopes = (scopes: unknown): TokenType | undefined => {
+  if (!Array.isArray(scopes) || !scopes.length) return undefined;
+  const types = new Set(scopes.map((scope) => Object.hasOwn(typeByScope, scope) ? typeByScope[scope] : undefined));
+  return types.size === 1 ? [...types][0] : undefined;
+};
+
+const typeByCommonName: Record<string, TokenType> = {
+  space: "spacing",
+  gap: "spacing",
+  padding: "spacing",
+  radii: "radius",
+  borderradius: "radius",
+  cornerradius: "radius",
+  strokewidth: "borderWidth"
+};
+
+const tokenTypeFromCommonName = (name: string): TokenType | undefined => {
+  const first = name.split("/").filter(Boolean)[0]?.toLowerCase().replace(/[-_\s]/g, "") ?? "";
+  return Object.hasOwn(typeByCommonName, first) ? typeByCommonName[first] : undefined;
 };
 
 const tokenTypeFromCollection = (collection: RecordValue | undefined, resolvedType: unknown): TokenType | undefined => {
@@ -163,6 +214,11 @@ function collectionModes(collection: RecordValue | undefined): RecordValue[] {
   return Array.isArray(collection?.modes) ? collection.modes.filter(isRecord) : [];
 }
 
+function modeIdNamed(collection: RecordValue | undefined, name: string): string | undefined {
+  const modeId = collectionModes(collection).find((mode) => typeof mode.name === "string" && modeKey(mode.name) === modeKey(name))?.modeId;
+  return typeof modeId === "string" ? modeId : undefined;
+}
+
 function collectionName(collection: RecordValue | undefined): string | undefined {
   return typeof collection?.name === "string" ? collection.name : undefined;
 }
@@ -174,7 +230,7 @@ function collectionFor(variable: RecordValue, collections: RecordValue): RecordV
     : undefined;
 }
 
-function resolveValue(variables: RecordValue, collections: RecordValue, variable: RecordValue, modeId: string, onWarning?: (name: string, reason: Exclude<AliasWarningReason, "alias-type-mismatch">) => void, seen = new Set<unknown>()): unknown {
+function resolveValue(variables: RecordValue, collections: RecordValue, variable: RecordValue, modeId: string, onWarning?: (name: string, reason: Exclude<AliasWarningReason, "alias-type-mismatch">) => void, sameModeName?: string, seen = new Set<unknown>()): unknown {
   const values = isRecord(variable.valuesByMode) ? variable.valuesByMode : {};
   const name = typeof variable.name === "string" ? variable.name : modeId;
   if (!(modeId in values)) {
@@ -193,11 +249,56 @@ function resolveValue(variables: RecordValue, collections: RecordValue, variable
     onWarning?.(name, "alias-target-missing");
     return undefined;
   }
+  // sameModeName is set for non-default modes: the exported theme switches every collection with that mode name at once.
   // Figma resolves an alias into another collection with that collection's own mode (its default unless set explicitly).
+  const targetValues = isRecord(target.valuesByMode) ? target.valuesByMode : {};
+  const targetCollection = collectionFor(target, collections);
   const targetModeId = target.variableCollectionId === variable.variableCollectionId
     ? modeId
-    : pickModeId(collectionFor(target, collections), isRecord(target.valuesByMode) ? target.valuesByMode : {});
-  return resolveValue(variables, collections, target, targetModeId ?? modeId, onWarning, seen);
+    : pickModeId(targetCollection, targetValues, sameModeName ? modeIdNamed(targetCollection, sameModeName) : undefined);
+  return resolveValue(variables, collections, target, targetModeId ?? modeId, onWarning, sameModeName, seen);
+}
+
+/** Type and export path of a variable, or undefined when it cannot become a token. */
+function classifyVariable(variable: RecordValue, collection: RecordValue | undefined): { type: TokenType; path: string[] } | undefined {
+  if (typeof variable.name !== "string") return undefined;
+  const path = variable.name.split("/").filter(Boolean);
+  if (!path.length) return undefined;
+  const typeFromName = tokenTypeFromName(variable.name, variable.resolvedType);
+  if (typeFromName) return { type: typeFromName, path };
+  if (variable.resolvedType !== "FLOAT") return undefined;
+  const type = tokenTypeFromScopes(variable.scopes) ?? tokenTypeFromCommonName(variable.name) ?? tokenTypeFromCollection(collection, "FLOAT");
+  return type && { type, path: [type, ...path] };
+}
+
+type Classified = Map<unknown, { type: TokenType; path: string[] }>;
+
+/** Classifies every exported variable. Names used by several collections get their collection's name, so both can be exported. */
+function classifyVariables(variables: RecordValue, collections: RecordValue): Classified {
+  const result: Classified = new Map();
+  const byName = new Map<string, Set<unknown>>();
+  for (const variable of Object.values(variables)) {
+    if (!isRecord(variable) || variable.remote === true || variable.deletedButReferenced === true) continue;
+    const token = classifyVariable(variable, collectionFor(variable, collections));
+    if (!token) continue;
+    result.set(variable, token);
+    const name = generateVariableName(token);
+    byName.set(name, (byName.get(name) ?? new Set()).add(variable.variableCollectionId));
+  }
+  for (const [variable, token] of result) {
+    if ((byName.get(generateVariableName(token))?.size ?? 0) < 2) continue;
+    const collection = collectionName(collectionFor(variable as RecordValue, collections))?.replaceAll("/", " ");
+    if (!collection) continue;
+    const typeLength = startsWithType(token) ? 1 : 0;
+    result.set(variable, { type: token.type, path: [...token.path.slice(0, typeLength), collection, ...token.path.slice(typeLength)] });
+  }
+  return result;
+}
+
+/** Undefined for library variables: they are not exported here, and a local token may share their name. */
+function aliasPath(value: unknown, variables: RecordValue, classified: Classified): string | undefined {
+  if (!isRecord(value) || value.type !== "VARIABLE_ALIAS" || typeof value.id !== "string") return undefined;
+  return classified.get(variables[value.id])?.path.join("/");
 }
 
 function normalizeValue(value: unknown, type: TokenType): number | ColorValue | undefined {
@@ -213,20 +314,19 @@ function normalizeValue(value: unknown, type: TokenType): number | ColorValue | 
   return undefined;
 }
 
-function normalizeVariable(variable: RecordValue, variables: RecordValue, collections: RecordValue, options: NormalizeOptions): DesignToken | undefined {
-  if (typeof variable.name !== "string" || variable.deletedButReferenced === true) return undefined;
+function normalizeVariable(variable: RecordValue, variables: RecordValue, collections: RecordValue, classifiedVariables: Classified, options: NormalizeOptions): DesignToken | undefined {
+  // Library variables are here only so aliases to them resolve; they belong to the library file's own export.
+  if (typeof variable.name !== "string" || variable.deletedButReferenced === true || variable.remote === true) return undefined;
 
   const collection = collectionFor(variable, collections);
-  const typeFromName = tokenTypeFromName(variable.name, variable.resolvedType);
-  const type = typeFromName ?? tokenTypeFromCollection(collection, variable.resolvedType);
   const collectionLabel = collectionName(collection);
-  if (!type) {
+  if (!variable.name.split("/").some(Boolean)) return undefined;
+  const classified = classifiedVariables.get(variable);
+  if (!classified) {
     options.onUnsupported?.(variable.name, variable.resolvedType === "FLOAT" ? "unclassified-float" : "unsupported-type", collectionLabel);
     return undefined;
   }
-
-  const path = variable.name.split("/").filter(Boolean);
-  if (!path.length) return undefined;
+  const { type, path } = classified;
 
   const values = isRecord(variable.valuesByMode) ? variable.valuesByMode : {};
   const modeId = pickModeId(collection, values, options.modeId);
@@ -244,15 +344,36 @@ function normalizeVariable(variable: RecordValue, variables: RecordValue, collec
   }
 
   const mode = collectionModes(collection).find((candidate) => candidate.modeId === modeId);
+  const alias = aliasPath(selectedValue, variables, classifiedVariables);
+  const modes = otherModeValues(variable.name, type, variable, values, modeId, variables, collections, classifiedVariables, warnAlias);
   return {
     name: variable.name,
-    path: typeFromName ? path : [type, ...path],
+    path,
     type,
     value,
+    ...(alias !== undefined ? { alias } : {}),
     ...(collectionLabel !== undefined ? { collection: collectionLabel } : {}),
     ...(typeof mode?.name === "string" ? { mode: mode.name } : {}),
+    ...(modes.length ? { modes } : {}),
     ...(typeof variable.description === "string" && variable.description ? { description: variable.description } : {})
   };
+}
+
+function otherModeValues(name: string, type: TokenType, variable: RecordValue, values: RecordValue, defaultModeId: string, variables: RecordValue, collections: RecordValue, classified: Classified, warnAlias: (name: string, reason: AliasWarningReason) => void): TokenModeValue[] {
+  const result: TokenModeValue[] = [];
+  for (const { modeId, name: modeName } of collectionModes(collectionFor(variable, collections))) {
+    if (typeof modeId !== "string" || typeof modeName !== "string" || modeId === defaultModeId || !(modeId in values)) continue;
+    const label = `${name} (mode: ${modeName})`;
+    const rawValue = resolveValue(variables, collections, variable, modeId, (_, reason) => warnAlias(label, reason), modeName);
+    const value = normalizeValue(rawValue, type);
+    if (value === undefined) {
+      if (rawValue !== undefined) warnAlias(label, "alias-type-mismatch");
+      continue;
+    }
+    const alias = aliasPath(values[modeId], variables, classified);
+    result.push({ name: modeName, value, ...(alias !== undefined ? { alias } : {}) });
+  }
+  return result;
 }
 
 export function normalizeFigmaVariables(input: unknown, options: NormalizeOptions = {}): DesignToken[] {
@@ -260,11 +381,12 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
   const root = isRecord(input.meta) ? input.meta : input;
   const variables = isRecord(root.variables) ? root.variables : {};
   const collections = isRecord(root.variableCollections) ? root.variableCollections : {};
+  const classified = classifyVariables(variables, collections);
   const result: DesignToken[] = [];
 
   for (const variable of Object.values(variables)) {
     if (!isRecord(variable)) continue;
-    const token = normalizeVariable(variable, variables, collections, options);
+    const token = normalizeVariable(variable, variables, collections, classified, options);
     if (token) result.push(token);
   }
   return sortTokens(result);
@@ -303,49 +425,176 @@ export const renderTokensJson = (tokens: DesignToken[]) => `${JSON.stringify(tok
 
 const camelKey = (value: string, fallback = "default") => {
   let key = words(value).map((word, index) => index ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase()).join("") || fallback;
-  if (!/^[A-Za-z_$]/.test(key)) key = `_${key}`;
+  if (!/^[\p{L}_$]/u.test(key)) key = `_${key}`;
   return key;
 };
 const kebabKey = memoize((value) => words(value).map((word) => word.toLowerCase()).join("-"));
 const themeKey = memoize((value) => camelKey(value, "token"));
-export const generateVariableName = (token: DesignToken) => {
+const startsWithType = ({ type, path }: Pick<DesignToken, "type" | "path">) => path[0]?.toLowerCase().replace(/[-_\s]/g, "") === type.toLowerCase();
+export const generateVariableName = (token: Pick<DesignToken, "type" | "path">) => {
   const prefix = token.type === "fontSize" ? "font-size" : token.type === "borderWidth" ? "border-width" : token.type;
-  const first = token.path[0]?.toLowerCase().replace(/[-_\s]/g, "");
-  const hasPrefix = first === prefix.replace(/-/g, "");
-  const rest = token.path.slice(hasPrefix ? 1 : 0).map(kebabKey).filter(Boolean).join("-");
+  const rest = token.path.slice(startsWithType(token) ? 1 : 0).map(kebabKey).filter(Boolean).join("-");
   return `${prefix}${rest ? `-${rest}` : ""}`;
 };
 const hex = (value: number) => clamp(0, Math.round(value), 255).toString(16).padStart(2, "0");
 const colorHex = (value: ColorValue) => `#${hex(value.r)}${hex(value.g)}${hex(value.b)}${value.a < 1 ? hex(value.a * 255) : ""}`;
-const formatValue = (token: DesignToken) => {
-  if (token.type === "color") return colorHex(token.value as ColorValue);
-  if (dimensionTypes.includes(token.type)) return `${token.value}px`;
-  return String(token.value);
-};
-const formatThemeValue = (token: DesignToken) => token.type === "opacity" ? token.value : formatValue(token);
+type TokenValue = Pick<TokenModeValue, "value" | "alias">;
 
-function renderCssLike(tokens: DesignToken[], nameFor: (token: DesignToken) => string, wrap?: [string, string]) {
-  const lines = tokens.map((token) => `${wrap ? "  " : ""}${nameFor(token)}: ${formatValue(token)};`);
-  return wrap ? `${wrap[0]}\n${lines.join("\n")}\n${wrap[1]}\n` : `${lines.join("\n")}\n`;
+const formatValue = (token: DesignToken, value = token.value) => {
+  if (token.type === "color") return colorHex(value as ColorValue);
+  if (dimensionTypes.includes(token.type)) return `${value}px`;
+  return String(value);
+};
+const formatThemeValue = (token: DesignToken, value = token.value) => token.type === "opacity" ? value : formatValue(token, value);
+
+/** Mode name as used in selectors and keys: "High Contrast" → "high-contrast". Names without letters or digits stay as they are. */
+const modeKey = memoize((name) => kebabKey(name.replace(/</g, " lt ").replace(/>/g, " gt ").replace(/\+/g, " plus ")) || name.replace(/[\s"'\\{}<>]/g, "") || "mode");
+
+const unitOf = (type: TokenType) => dimensionTypes.includes(type) ? "dimension" : type;
+
+/** Finds the exported token an alias points to. Undefined when it is missing, ambiguous, or has another unit; use the resolved value then. */
+function aliasFinder(tokens: DesignToken[]) {
+  const byPath = new Map<string, DesignToken | undefined>();
+  for (const token of tokens) {
+    const path = token.path.join("/");
+    byPath.set(path, byPath.has(path) ? undefined : token);
+  }
+  return (token: DesignToken, alias: string | undefined): DesignToken | undefined => {
+    const target = alias === undefined ? undefined : byPath.get(alias);
+    return target && target !== token && unitOf(target.type) === unitOf(token.type) ? target : undefined;
+  };
+}
+
+/**
+ * Mode key → each token's value in that mode, default modes included.
+ * A token that leads to a switched token through aliases switches with it, so it is listed too.
+ */
+function groupByMode(tokens: DesignToken[]): Map<string, Map<DesignToken, TokenValue>> {
+  const switched = new Map<string, Map<DesignToken, TokenValue>>();
+  for (const token of tokens) {
+    if (!token.modes?.length) continue;
+    const values = [...(token.mode === undefined ? [] : [{ name: token.mode, value: token.value, alias: token.alias }]), ...token.modes];
+    for (const { name, value, alias } of values) {
+      const key = modeKey(name);
+      const group = switched.get(key) ?? new Map<DesignToken, TokenValue>();
+      if (group.has(token)) throw new Error(`Duplicate mode name: ${name} (${token.name})`);
+      group.set(token, { value, alias });
+      switched.set(key, group);
+    }
+  }
+  if (!switched.size) return switched;
+
+  const findAlias = aliasFinder(tokens);
+  const valueInMode = (token: DesignToken, group: Map<DesignToken, TokenValue>): TokenValue | undefined => {
+    const seen = new Set<DesignToken>();
+    let current: DesignToken | undefined = token;
+    while (current && !seen.has(current)) {
+      const found = group.get(current);
+      if (found) return current === token ? found : { value: found.value, alias: token.alias };
+      seen.add(current);
+      // A token with its own modes follows only when they all point to the same target; otherwise the value depends on both themes.
+      const { alias, modes = [] }: DesignToken = current;
+      current = modes.every((mode) => mode.alias === alias) ? findAlias(current, alias) : undefined;
+    }
+    return undefined;
+  };
+  return new Map([...switched].map(([key, group]) => [key, new Map(tokens.flatMap((token): Array<[DesignToken, TokenValue]> => {
+    const value = valueInMode(token, group);
+    return value ? [[token, value]] : [];
+  }))]));
+}
+
+function assertUniqueNames(tokens: DesignToken[], nameFor: (token: DesignToken) => string) {
+  const seen = new Map<string, DesignToken>();
+  for (const token of tokens) {
+    const name = nameFor(token);
+    const other = seen.get(name);
+    if (other) throw new Error(`Duplicate variable name ${name}: ${other.name}, ${token.name}`);
+    seen.set(name, token);
+  }
+}
+
+export const defaultModeSelector = '[data-theme~="{mode}"]';
+
+export interface CssOptions {
+  /** Selector for each mode's block; "{mode}" becomes the mode key. */
+  modeSelector?: string;
+}
+
+function selectorFor(template: string, key: string) {
+  // A bare identifier cannot start with a digit; inside quotes it can.
+  return template.replaceAll("{mode}", () => /["']/.test(template) ? key : key.replace(/^[0-9]/, "\\3$& "));
+}
+
+function renderCss(tokens: DesignToken[], root: string, nameFor: (token: DesignToken) => string, { modeSelector = defaultModeSelector }: CssOptions) {
+  if (!modeSelector.includes("{mode}")) throw new Error(`Mode selector must contain {mode}: ${modeSelector}`);
+  assertUniqueNames(tokens, nameFor);
+  const findAlias = aliasFinder(tokens);
+  const line = (token: DesignToken, { value, alias }: TokenValue) => {
+    const target = findAlias(token, alias);
+    return `  ${nameFor(token)}: ${target ? `var(${nameFor(target)})` : formatValue(token, value)};`;
+  };
+  const block = (selector: string, lines: string[]) => `${selector} {\n${lines.join("\n")}\n}\n`;
+  const blocks = [block(root, tokens.map((token) => line(token, token)))];
+
+  for (const [key, group] of groupByMode(tokens)) {
+    // var() is computed where it is declared, so tokens that only point to a switched token must be declared again here.
+    // Without this, a nested element with its own mode would inherit the outer mode's value.
+    blocks.push(block(selectorFor(modeSelector, key), [...group].map(([token, value]) => line(token, value))));
+  }
+  return blocks.join("\n");
 }
 
 const cssName = (token: DesignToken) => `--${generateVariableName(token)}`;
-const scssName = (token: DesignToken) => `$${generateVariableName(token)}`;
+// Tailwind v4 builds text-* utilities from --text-*, not --font-size-*.
+const tailwindName = (token: DesignToken) => cssName(token).replace(/^--font-size/, "--text");
 
-export const renderCssVariables = (tokens: DesignToken[]) => renderCssLike(tokens, cssName, [":root {", "}"]);
-export const renderScssVariables = (tokens: DesignToken[]) => renderCssLike(tokens, scssName);
-export const renderTailwindTheme = (tokens: DesignToken[]) => renderCssLike(tokens, cssName, ["@theme {", "}"]);
+export const renderCssVariables = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, ":root", cssName, options);
+export const renderTailwindTheme = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, "@theme", tailwindName, options);
 
-type DtcgToken = { $type: "color"; $value: string } | { $type: "dimension"; $value: { value: number; unit: "px" } } | { $type: "number"; $value: number };
+export function renderScssVariables(tokens: DesignToken[]): string {
+  assertUniqueNames(tokens, generateVariableName);
+  const lines = tokens.map((token) => `$${generateVariableName(token)}: ${formatValue(token)};`);
+  const groups = groupByMode(tokens);
+  if (groups.size) {
+    lines.push("", "$token-modes: (");
+    for (const [key, group] of groups) {
+      lines.push(`  "${key}": (`, ...[...group].map(([token, { value }]) => `    "${generateVariableName(token)}": ${formatValue(token, value)},`), "  ),");
+    }
+    lines.push(");");
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+type DtcgValue = string | number | { value: number; unit: "px" };
 
 function createRecord(): RecordValue {
   return Object.create(null) as RecordValue;
 }
 
-function dtcgValue(token: DesignToken): DtcgToken {
-  if (token.type === "color") return { $type: "color", $value: colorHex(token.value as ColorValue) };
-  if (dimensionTypes.includes(token.type)) return { $type: "dimension", $value: { value: token.value as number, unit: "px" } };
-  return { $type: "number", $value: token.value as number };
+const dtcgTypes = { color: "color", dimension: "dimension", opacity: "number" } as const;
+
+function dtcgValue(token: DesignToken, value: DesignToken["value"]): DtcgValue {
+  if (token.type === "color") return colorHex(value as ColorValue);
+  if (dimensionTypes.includes(token.type)) return { value: value as number, unit: "px" };
+  return value as number;
+}
+
+// DTCG references join names with "." inside "{}", so names holding those characters cannot be referenced.
+const isDtcgReferable = (path: string[]) => path.every((part) => !/^\$|[.{}]/.test(part));
+
+function dtcgToken(token: DesignToken, findAlias: ReturnType<typeof aliasFinder>): RecordValue {
+  const render = ({ value, alias }: TokenValue): DtcgValue => {
+    const target = findAlias(token, alias);
+    return target && isDtcgReferable(target.path) ? `{${target.path.join(".")}}` : dtcgValue(token, value);
+  };
+  const result: RecordValue = { $type: dtcgTypes[unitOf(token.type) as keyof typeof dtcgTypes], $value: render(token) };
+  if (token.modes?.length) {
+    const modes = createRecord();
+    for (const mode of token.modes) modes[mode.name] = render(mode);
+    result.$extensions = { "figma-token": { ...(token.mode === undefined ? {} : { mode: token.mode }), modes } };
+  }
+  return result;
 }
 
 function assignNestedValue(root: RecordValue, path: string[], value: unknown, errorPrefix: string): void {
@@ -365,13 +614,14 @@ function assignNestedValue(root: RecordValue, path: string[], value: unknown, er
 export function renderDtcgJson(tokens: DesignToken[]): string {
   const root = createRecord();
   const paths = new Set<string>();
+  const findAlias = aliasFinder(tokens);
   for (const token of tokens) {
     for (let index = 1; index < token.path.length; index++) {
       if (paths.has(token.path.slice(0, index).join("\0"))) {
         throw new Error(`Duplicate DTCG path: ${token.path.join(".")}`);
       }
     }
-    assignNestedValue(root, token.path, dtcgValue(token), "Duplicate DTCG path");
+    assignNestedValue(root, token.path, dtcgToken(token, findAlias), "Duplicate DTCG path");
     paths.add(token.path.join("\0"));
   }
   return `${JSON.stringify(root, null, 2)}\n`;
@@ -379,10 +629,18 @@ export function renderDtcgJson(tokens: DesignToken[]): string {
 
 export function renderTheme(tokens: DesignToken[], exportName = "theme"): string {
   if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Invalid TypeScript export name: ${exportName}`);
-  const root = createRecord();
-  for (const token of tokens) {
-    const path = token.path.map(themeKey);
-    assignNestedValue(root, path, formatThemeValue(token), "Duplicate theme path");
-  }
-  return `export const ${exportName} = ${JSON.stringify(root, null, 2)} as const;\n`;
+  const nest = (entries: Iterable<[DesignToken, TokenValue]>) => {
+    const root = createRecord();
+    for (const [token, { value }] of entries) {
+      assignNestedValue(root, token.path.map(themeKey), formatThemeValue(token, value), "Duplicate theme path");
+    }
+    return root;
+  };
+  const constant = (name: string, value: RecordValue) => `export const ${name} = ${JSON.stringify(value, null, 2)} as const;\n`;
+  const theme = constant(exportName, nest(tokens.map((token) => [token, token])));
+  const groups = groupByMode(tokens);
+  if (!groups.size) return theme;
+  const modes = createRecord();
+  for (const [key, group] of groups) modes[key] = nest(group);
+  return `${theme}\n${constant(`${exportName}Modes`, modes)}`;
 }

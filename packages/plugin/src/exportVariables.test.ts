@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createExports, exportVariables } from "./exportVariables.js";
+import { createExports, exportVariables, missingAliasIds } from "./exportVariables.js";
 
 it("converts Plugin API variables with the shared core", () => {
   expect(exportVariables(
@@ -106,4 +106,12 @@ it("warns when FLOAT variables cannot be classified by name", () => {
   expect(result.skipped).toEqual([{ name: "ExtraLarge - 28", reason: "unclassified-float", collection: "Unknown" }]);
   expect(warn).toHaveBeenCalledWith("unclassified FLOAT variable skipped: ExtraLarge - 28 (collection: Unknown)");
   warn.mockRestore();
+});
+
+it("finds alias targets that are not in the list", () => {
+  const variable = { id: "v", name: "color/a", description: "", variableCollectionId: "c", resolvedType: "COLOR" as const };
+  expect(missingAliasIds([
+    { ...variable, valuesByMode: { light: { type: "VARIABLE_ALIAS", id: "w" }, dark: { type: "VARIABLE_ALIAS", id: "lib" } } },
+    { ...variable, id: "w", valuesByMode: { light: { r: 1, g: 1, b: 1, a: 1 } } }
+  ])).toEqual(["lib"]);
 });
