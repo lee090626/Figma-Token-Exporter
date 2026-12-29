@@ -80,12 +80,56 @@ describe("paste", () => {
     const clipboard = async () => `\uFEFF${JSON.stringify([token("spacing/base", 10), token("spacing/간격", 2)])}\r\n`;
 
     await paste({ dryRun: true, cwd }, clipboard, (line) => logs.push(line));
-    expect(logs).toEqual(["3 token(s) changed:", "- changed spacing/base", "- removed spacing/old", "- added spacing/간격"]);
+    expect(logs).toEqual(["3 token(s) changed:", "- changed spacing/base", "- removed spacing/old", "- added spacing/간격", "No code uses the removed tokens. Names built at runtime are not checked."]);
     expect(await readFile(join(cwd, "tokens.json"), "utf8")).toContain("spacing/old");
 
     await paste({ cwd }, clipboard, silent);
     expect(await readFile(join(cwd, "src/tokens/variables.css"), "utf8")).toContain("--spacing-간격: 2px;");
     await expect(runDefaultWorkflow(undefined, { check: true }, cwd)).resolves.toBe(0);
+  });
+
+  it("shows code that still uses removed tokens", async () => {
+    const color = (name: string) => ({ name, path: name.split("/"), type: "color", value: { r: 0, g: 0, b: 0, a: 1 } });
+    const kept = [color("color/brand/strong"), token("spacing/md", 8)];
+    await write("tokens.json", [...kept, token("spacing/2xl", 40), { ...token("fontSize/body", 16), type: "fontSize" }]);
+    await mkdir(join(cwd, "src"));
+    await write("src/app.css", ".a { color: var(--spacing-2xl); margin: var(--spacing-2xl-wide); font-size: var(--text-body); }\n");
+    await write("src/app.scss", "\n.a { margin: $spacing_2xl; padding: t.$spacing-md; }\n");
+    await write("src/App.tsx", [
+      'import x from "./gap-2xl";',
+      '<p className="md:-mt-2xl hover:text-body/50 p-md bg-brand-strong" />',
+      "const { md, _2xl: big } = theme.spacing;",
+      'theme.spacing._2xl + theme.spacing?.["_2xl"] + theme.spacing.md + theme',
+      "  .fontSize.body;"
+    ].join("\n"));
+    await mkdir(join(cwd, "node_modules"));
+    await write("node_modules/a.css", "a { margin: var(--spacing-2xl) }");
+    const logs: string[] = [];
+    await paste({ dryRun: true, cwd }, async () => JSON.stringify(kept), (line) => logs.push(line));
+    expect(logs.slice(logs.findIndex((line) => line.includes("place(s)")))).toEqual([
+      "9 place(s) still use removed tokens:",
+      "- src/App.tsx:2 -mt-2xl",
+      "- src/App.tsx:2 text-body",
+      "- src/App.tsx:3 theme.spacing._2xl",
+      "- src/App.tsx:4 theme.spacing._2xl",
+      '- src/App.tsx:4 theme.spacing?.["_2xl"]',
+      "- src/App.tsx:4 theme.fontSize.body",
+      "- src/app.css:1 --spacing-2xl",
+      "- src/app.css:1 --text-body",
+      "- src/app.scss:2 $spacing_2xl"
+    ]);
+  });
+
+  it("ignores other objects, other packages, and long data", async () => {
+    const color = (name: string) => ({ name, path: name.split("/"), type: "color", value: { r: 0, g: 0, b: 0, a: 1 } });
+    await write("tokens.json", [color("title"), color("color/old"), token("spacing/md", 8)]);
+    await write("a.ts", `props.title; theme.title; const data = "${"a".repeat(200_000)}"; ${"a.b".repeat(5_000)};`);
+    await mkdir(join(cwd, "other"));
+    await write("other/figma-token.config.json", {});
+    await write("other/a.css", "a { color: var(--color-old) }");
+    const logs: string[] = [];
+    await paste({ dryRun: true, cwd }, async () => JSON.stringify([token("spacing/md", 8)]), (line) => logs.push(line));
+    expect(logs.slice(-2)).toEqual(["1 place(s) still use removed tokens:", "- a.ts:1 theme.title"]);
   });
 
   it("does not replace a tokens.json that another tool wrote", async () => {

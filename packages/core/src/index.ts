@@ -532,6 +532,13 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
   return sortTokens(tokens);
 }
 
+/** Variable names of a token. Some types write more than one, see renderCss and tailwindName. */
+function namesOf(token: Pick<DesignToken, "type" | "path">): string[] {
+  const name = generateVariableName(token);
+  if (token.type === "typography") return [name, `${name}-letter-spacing`, `${name}-text-transform`];
+  return token.type === "shadow" ? [name, `${name}-value`] : [name];
+}
+
 /** Names in every output a token appears in, so a style never makes an export fail. */
 function nameRegistry(tokens: DesignToken[]) {
   const names = new Set<string>();
@@ -539,12 +546,6 @@ function nameRegistry(tokens: DesignToken[]) {
   const parents = new Set<string>();
   const keysOf = (path: string[]) => [path.join("\0"), path.map(themeKey).join("\0\0")];
   const parentsOf = (path: string[]) => path.slice(1).flatMap((_, index) => keysOf(path.slice(0, index + 1)));
-  // Some types write more than one variable, see renderCss and tailwindName.
-  const namesOf = (token: Pick<DesignToken, "type" | "path">) => {
-    const name = generateVariableName(token);
-    if (token.type === "typography") return [name, `${name}-letter-spacing`, `${name}-text-transform`];
-    return token.type === "shadow" ? [name, `${name}-value`] : [name];
-  };
   const add = (token: Pick<DesignToken, "type" | "path">) => {
     for (const name of namesOf(token)) names.add(name);
     for (const key of keysOf(token.path)) paths.add(key);
@@ -892,6 +893,32 @@ const tailwindName = (token: DesignToken) => {
   const prefix = tailwindPrefixes[token.type];
   return prefix ? cssName(token).replace(`--${kebabKey(token.type)}`, prefix) : cssName(token);
 };
+
+export interface OutputNames {
+  /** Variables in variables.css. */
+  css: string[];
+  /** Variables in tailwind.css. */
+  tailwind: string[];
+  /** Name of the Tailwind value, such as "brand" for "--color-brand". Empty when the type writes no such name. */
+  utility: string;
+  scss: string;
+  /** Keys that lead to the token in theme.ts. */
+  theme: string[];
+}
+
+/** The names a token has in the generated files. */
+export function outputNames(token: DesignToken): OutputNames {
+  const names = namesOf(token);
+  const prefix = tailwindPrefixes[token.type] ?? `--${kebabKey(token.type)}`;
+  const tailwind = names.map((name) => name.replace(kebabKey(token.type), prefix));
+  return {
+    css: (token.type === "shadow" ? names.slice(0, 1) : names).map((name) => `--${name}`),
+    tailwind,
+    utility: tailwind[0].slice(prefix.length + 1),
+    scss: names[0],
+    theme: token.path.map(themeKey)
+  };
+}
 
 export const renderCssVariables = (tokens: DesignToken[], options: CssOptions = {}) => renderCss(tokens, ":root", cssName, options);
 export function renderTailwindTheme(tokens: DesignToken[], options: CssOptions = {}): string {
