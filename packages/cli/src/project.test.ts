@@ -142,6 +142,18 @@ describe("paste", () => {
     ]);
   });
 
+  it("ignores other objects, other packages, and long data", async () => {
+    const color = (name: string) => ({ name, path: name.split("/"), type: "color", value: { r: 0, g: 0, b: 0, a: 1 } });
+    await write("tokens.json", [color("title"), color("color/old"), token("spacing/md", 8)]);
+    await write("a.ts", `props.title; theme.title; const data = "${"a".repeat(200_000)}"; ${"a.b".repeat(5_000)};`);
+    await mkdir(join(cwd, "other"));
+    await write("other/figma-token.config.json", {});
+    await write("other/a.css", "a { color: var(--color-old) }");
+    const logs: string[] = [];
+    await paste({ dryRun: true, cwd }, async () => JSON.stringify([token("spacing/md", 8)]), (line) => logs.push(line));
+    expect(logs.slice(-2)).toEqual(["1 place(s) still use removed tokens:", "- a.ts:1 theme.title"]);
+  });
+
   it("does not replace a tokens.json that another tool wrote", async () => {
     const other = JSON.stringify({ color: { brand: { $value: "#fff" } } });
     await write("tokens.json", other);
