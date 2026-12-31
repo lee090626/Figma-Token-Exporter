@@ -1,3 +1,5 @@
+import { groupBy } from "@lee090626/core";
+
 export interface ComponentVariant {
   name: string;
   nodeId: string;
@@ -21,87 +23,42 @@ export interface FrameManifest {
   tokens: Record<string, string[]>;
 }
 
+const uniqueSorted = (values: Iterable<string>) => [...new Set(values)].sort();
+const sortedRecord = <T>(entries: Iterable<[string, T]>) => Object.fromEntries([...entries].sort(([a], [b]) => a.localeCompare(b)));
+
 // Adds to a shared set: this runs for every node on the page, most of which have no bindings.
 export function collectVariableIds(value: unknown, ids: Set<string>): void {
   if (!value || typeof value !== "object") return;
-  const record = value as Record<string, unknown>;
-  if (record.type === "VARIABLE_ALIAS" && typeof record.id === "string") {
-    ids.add(record.id);
-    return;
-  }
-  for (const child of Object.values(record)) collectVariableIds(child, ids);
+  const { type, id } = value as Record<string, unknown>;
+  if (type === "VARIABLE_ALIAS" && typeof id === "string") ids.add(id);
+  else for (const child of Object.values(value)) collectVariableIds(child, ids);
 }
 
-export function createComponentManifest(
-  component: Omit<ComponentManifest["component"], "variantProperties">,
-  variables: string[]
-): ComponentManifest {
-  const variants = component.variants.map(normalizeVariant);
-  return {
-    component: { ...component, variants, variantProperties: collectVariantProperties(variants) },
-    variables: uniqueSorted(variables)
-  };
+export function createComponentManifest(component: Omit<ComponentManifest["component"], "variantProperties">, variables: string[]): ComponentManifest {
+  const variants = component.variants.map((variant) => ({
+    ...variant,
+    properties: sortedRecord(Object.entries(variant.properties)),
+    variables: uniqueSorted(variant.variables)
+  }));
+  const byProperty = groupBy(variants.flatMap(({ properties }) => Object.entries(properties)), ([name]) => name);
+  const variantProperties = sortedRecord([...byProperty].map(([name, entries]) => [name, uniqueSorted(entries.map(([, value]) => value))]));
+  return { component: { ...component, variants, variantProperties }, variables: uniqueSorted(variables) };
 }
 
+/** Paths in usedBy start with the frame's name. The manifest leaves that part out. */
 export function createFrameManifest(frame: string, tokenUsages: Array<{ name: string; usedBy: string[] }>): FrameManifest {
-  const usageByToken = new Map<string, string[]>();
-  for (const { name, usedBy } of tokenUsages) {
-    const paths = usageByToken.get(name) ?? [];
-    paths.push(...usedBy.map((path) => relativePath(frame, path)));
-    usageByToken.set(name, paths);
-  }
-  return {
-    frame,
-    tokens: Object.fromEntries(sortedEntries(usageByToken).map(([name, paths]) => [name, paths.sort()]))
-  };
+  const relativePath = (path: string) => path === frame ? "." : path.startsWith(`${frame} / `) ? path.slice(frame.length + 3) : path;
+  const byName = groupBy(tokenUsages, ({ name }) => name);
+  return { frame, tokens: sortedRecord([...byName].map(([name, usages]) => [name, usages.flatMap(({ usedBy }) => usedBy.map(relativePath)).sort()])) };
 }
 
 export function frameManifestFiles(manifests: FrameManifest[]): Record<string, string> {
-  const filenames = new Set<string>();
-  return Object.fromEntries(manifests.map((manifest) => {
-    const filename = uniqueFilename(`token-usage-${manifest.frame.replace(/[\\/:*?"<>|]/g, "-")}`, filenames);
-    return [`frames/${filename}.json`, `${JSON.stringify(manifest, null, 2)}\n`];
-  }));
-}
-
-function normalizeVariant(variant: ComponentVariant): ComponentVariant {
-  return {
-    ...variant,
-    properties: Object.fromEntries(sortedEntries(variant.properties)),
-    variables: uniqueSorted(variant.variables)
-  };
-}
-
-function collectVariantProperties(variants: ComponentVariant[]) {
-  const valuesByProperty = new Map<string, Set<string>>();
-  for (const variant of variants) {
-    for (const [name, value] of Object.entries(variant.properties)) {
-      const values = valuesByProperty.get(name) ?? new Set<string>();
-      values.add(value);
-      valuesByProperty.set(name, values);
-    }
+  const files: Record<string, string> = {};
+  for (const manifest of manifests) {
+    const name = `frames/token-usage-${manifest.frame.replace(/[\\/:*?"<>|]/g, "-")}`;
+    let path = `${name}.json`;
+    for (let suffix = 2; path in files; suffix++) path = `${name}-${suffix}.json`;
+    files[path] = `${JSON.stringify(manifest, null, 2)}\n`;
   }
-  return Object.fromEntries(sortedEntries(valuesByProperty).map(([name, values]) => [name, uniqueSorted(values)]));
-}
-
-function relativePath(frame: string, path: string) {
-  if (path === frame) return ".";
-  const prefix = `${frame} / `;
-  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
-}
-
-function uniqueFilename(basename: string, filenames: Set<string>): string {
-  let filename = basename;
-  let suffix = 2;
-  while (filenames.has(filename)) filename = `${basename}-${suffix++}`;
-  filenames.add(filename);
-  return filename;
-}
-
-function uniqueSorted(values: Iterable<string>) {
-  return [...new Set(values)].sort();
-}
-
-function sortedEntries<T>(values: Map<string, T> | Record<string, T>) {
-  return [...(values instanceof Map ? values.entries() : Object.entries(values))].sort(([a], [b]) => a.localeCompare(b));
+  return files;
 }

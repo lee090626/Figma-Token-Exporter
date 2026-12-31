@@ -95,6 +95,71 @@ describe("plugin UI", () => {
     expect([...ui.$("individualDownloads").children].map((button) => button.textContent)).toContain("tokens.json");
   });
 
+  const startCopying = (ui: ReturnType<typeof openUi>) => {
+    const copied: string[] = [];
+    ui.window.document.execCommand = () => {
+      copied.push(ui.window.document.querySelector("textarea")?.value ?? "");
+      return true;
+    };
+    return copied;
+  };
+
+  it("connects with two copies: the command, then the tokens", () => {
+    const ui = openUi();
+    const message = exportsMessage(ui.lastSent("ui-ready")?.requestId);
+    ui.receive(message);
+    const copied = startCopying(ui);
+    expect((ui.$("copyTokensStep") as HTMLButtonElement).disabled).toBe(true);
+    ui.$("copyCommand").click();
+    expect(ui.lastSent("save-progress")?.progress).toEqual({ step2: true, step3: false });
+    ui.$("copyTokensStep").click();
+    expect(ui.lastSent("save-progress")?.progress).toEqual({ step2: true, step3: true });
+    expect(copied).toEqual(["npx --yes figma-token@2 paste --ci --watch", message.files["tokens.json"]]);
+    expect(ui.$("celebrate").hidden).toBe(false);
+  });
+
+  it("reads the tokens again after a stay on the canvas, and copies the new ones", () => {
+    vi.useFakeTimers();
+    const ui = openUi();
+    const message = exportsMessage(ui.lastSent("ui-ready")?.requestId);
+    ui.receive(message);
+    const copied = startCopying(ui);
+    const move = (type: string) => ui.window.document.documentElement.dispatchEvent(new ui.window.Event(type));
+    const now = ui.window.Date.now();
+    const clock = vi.spyOn(ui.window.Date, "now").mockReturnValue(now);
+    move("mouseleave");
+    clock.mockReturnValue(now + 500);
+    move("mouseenter");
+    expect(ui.lastSent("read-tokens")).toBeUndefined();
+
+    move("mouseleave");
+    clock.mockReturnValue(now + 5000);
+    move("mouseenter");
+    const read = ui.lastSent("read-tokens");
+    expect(read?.requestId).toBeGreaterThan(0);
+    ui.$("copyTokens").click();
+    expect(copied).toEqual([]);
+    const files = { ...message.files, "tokens.json": message.files["tokens.json"].replace("8", "10") };
+    ui.receive({ ...message, requestId: read?.requestId, files });
+    expect(copied).toEqual([files["tokens.json"]]);
+  });
+
+  it("offers the selected frame and the page's components as one file each", () => {
+    const ui = openUi();
+    const requestId = ui.lastSent("ui-ready")?.requestId;
+    ui.receive(exportsMessage(requestId));
+    const frame = { type: "manifest", requestId, filename: "figma-frames.zip", count: 1, tokenCount: 1, usageCount: 1 };
+    ui.receive({ ...frame, files: { "frames/token-usage-Home.json": "{}" } });
+    expect(ui.$("selectionFile").textContent).toBe("token-usage-Home.json");
+    ui.receive({ ...frame, files: { "frames/a.json": "{}", "frames/b.json": "{}" } });
+    expect(ui.$("selectionFile").textContent).toBe("figma-frames.zip");
+    const manifest = (kind: string, filename: string) => ({ kind, filename, file: JSON.stringify({ [kind]: [] }), count: 1, variableCount: 0 });
+    ui.receive({ type: "page-components", requestId, page: "P", manifests: [manifest("components", "components.json"), manifest("componentSets", "component-sets.json")] });
+    expect(ui.$("componentsFile").textContent).toBe("page-components.json");
+    ui.receive({ type: "page-components", requestId, page: "P", manifests: [] });
+    expect(ui.$("componentsFile").textContent).toBe("");
+  });
+
   it("opens every view from its menu button", () => {
     const ui = openUi();
     ui.receive(exportsMessage(ui.lastSent("ui-ready")?.requestId));

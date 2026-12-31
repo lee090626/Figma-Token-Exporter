@@ -1,68 +1,103 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { configFileName, type Config } from "./config.js";
+import { tokenFileNames, type TokenFileName } from "./exportTokens.js";
+import { exists, printable } from "./files.js";
 import { readSourceFiles } from "./projectFiles.js";
-
-const exists = (path: string) => access(path).then(() => true, () => false);
-
-async function readDependencies(cwd: string): Promise<Map<string, string>> {
-  try {
-    const { dependencies, devDependencies } = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
-    return new Map(Object.entries({ ...dependencies, ...devDependencies }).map(([name, range]) => [name, String(range)]));
-  } catch {
-    return new Map();
-  }
-}
+import type { Settings } from "./runDefaultWorkflow.js";
 
 /** Picks the files the project's styling tools can use. */
 export async function detectConfig(cwd: string): Promise<Config> {
-  const packages = await readDependencies(cwd);
-  const files: Config["files"] = [];
+  const { dependencies, devDependencies } = await readFile(join(cwd, "package.json"), "utf8").then(JSON.parse).catch(() => ({})) ?? {};
+  const packages: Record<string, unknown> = { ...dependencies, ...devDependencies };
+  const hasAny = (...names: string[]) => names.some((name) => Object.hasOwn(packages, name));
   // tailwind.css uses @theme, which came with version 4. A range without a number, such as "latest", means a newer version.
-  const tailwindMajor = packages.has("tailwindcss") ? Number(/\d+/.exec(packages.get("tailwindcss") ?? "")?.[0] ?? 4) : 0;
-  if (tailwindMajor >= 4) files.push("tailwind.css");
-  else if (!packages.has("react-native")) files.push("variables.css");
-  if (packages.has("sass") || packages.has("sass-embedded")) files.push("tokens.scss");
-  if (["styled-components", "@emotion/react", "@emotion/styled", "@vanilla-extract/css", "react-native"].some((name) => packages.has(name))) files.push("theme.ts");
-
-  const inSource = await exists(join(cwd, "src"));
-  // components.json belongs to shadcn/ui, which switches themes with a ".dark" class.
-  const usesClass = await exists(join(cwd, "components.json"));
+  const hasTheme = hasAny("tailwindcss") && Number(/\d+/.exec(String(packages.tailwindcss))?.[0] ?? 4) >= 4;
+  const files: Config["files"] = [];
+  if (hasTheme) files.push("tailwind.css");
+  else if (!hasAny("react-native")) files.push("variables.css");
+  if (hasAny("sass", "sass-embedded")) files.push("tokens.scss");
+  if (hasAny("styled-components", "@emotion/react", "@emotion/styled", "@vanilla-extract/css", "react-native")) files.push("theme.ts");
   return {
     input: "tokens.json",
-    out: inSource ? "src/tokens" : "tokens",
+    out: await exists(join(cwd, "src")) ? "src/tokens" : "tokens",
     files,
-    ...(usesClass ? { modeSelector: ".{mode}" } : {})
+    // components.json belongs to shadcn/ui, which switches themes with a ".dark" class.
+    ...(await exists(join(cwd, "components.json")) ? { modeSelector: ".{mode}" } : {})
   };
 }
 
 const tailwindImport = /@import\s+(?:url\(\s*)?["']tailwindcss["']/;
-const mainCssNames = ["index.css", "globals.css", "global.css", "main.css", "app.css", "style.css", "styles.css"];
+const mainCssName = /^(index|globals?|main|app|styles?)\.css$/i;
 
-/** Tells where to import the generated CSS, with a path that works from that file. */
-async function importHint({ out = "", files = [] }: Config, cwd: string): Promise<string | undefined> {
-  const file = (["tailwind.css", "variables.css"] as const).find((name) => files.includes(name));
-  if (!file) return undefined;
+interface MainCss { path: string; text: string; line: string; isImported: boolean; isTailwind: boolean; isOnlyMatch: boolean }
+
+/** The CSS file that should import the generated one, and the line for it with a path that works from that file. */
+async function findMainCss(file: string, out: string, cwd: string): Promise<MainCss | undefined> {
   const isTailwind = file === "tailwind.css";
-  const matches: Array<{ path: string; text: string }> = [];
+  const matches: Array<{ path: string; text: string; depth: number }> = [];
   for await (const { path, extension, text } of readSourceFiles(cwd, join(cwd, out))) {
     if (path.startsWith("..") || extension !== ".css") continue;
-    if (isTailwind ? tailwindImport.test(text) : mainCssNames.includes(basename(path).toLowerCase())) matches.push({ path, text });
+    if (isTailwind ? tailwindImport.test(text) : mainCssName.test(basename(path))) matches.push({ path, text, depth: path.split(sep).length });
   }
-  const depth = ({ path }: { path: string }) => path.split(sep).length;
-  const [main] = matches.sort((a, b) => depth(a) - depth(b));
-  if (!main) return isTailwind ? `Import ${out}/tailwind.css after "tailwindcss" in your main CSS file.` : `Import ${out}/${file} in your main CSS file.`;
+  const [main] = matches.sort((a, b) => a.depth - b.depth);
+  if (!main) return undefined;
   const target = relative(dirname(main.path), join(out, file)).split(sep).join("/");
-  if (main.text.includes(target)) return undefined;
-  const line = `@import "${target.startsWith(".") ? target : `./${target}`}";`;
-  const place = isTailwind ? 'after the "tailwindcss" import' : "at the top";
-  return `Add this line to ${main.path.split(sep).join("/")}, ${place}:\n  ${line}`;
+  return { ...main, isImported: main.text.includes(target), line: `@import "${target.startsWith(".") ? target : `./${target}`}";`, isTailwind, isOnlyMatch: matches.length === 1 };
+}
+
+const cssFileOf = (files: readonly TokenFileName[] = tokenFileNames) => files.find((name) => name.endsWith(".css"));
+const slashes = (path: string) => printable(path.split(sep).join("/"));
+
+/** Tells where to import the generated CSS. */
+function importHint(file: TokenFileName, out: string, main?: MainCss): string {
+  if (!main) return `Import ${slashes(out)}/${file} ${file === "tailwind.css" ? 'after "tailwindcss" ' : ""}in your main CSS file.`;
+  return `Add this line to ${slashes(main.path)}, ${main.isTailwind ? 'after the "tailwindcss" import' : "at the top"}:\n  ${main.line}`;
+}
+
+/** Where the import can go without a person looking at the file. Undefined when that is not certain. */
+function importPosition({ text, isTailwind, isOnlyMatch }: MainCss): number | undefined {
+  // Text that is not UTF-8 would not survive being written back.
+  if (!isOnlyMatch || text.includes("\uFFFD")) return undefined;
+  // "@charset" has to stay first.
+  if (!isTailwind) return /^\uFEFF|@charset/i.test(text) ? undefined : 0;
+  const statement = /^[ \t]*@import\s+(?:url\(\s*)?["']tailwindcss["'][^;\n{]*;[ \t]*(?:\r?\n|$)/m.exec(text);
+  if (!statement) return undefined;
+  const before = text.slice(0, statement.index);
+  return before.lastIndexOf("/*") > before.lastIndexOf("*/") ? undefined : statement.index + statement[0].length;
+}
+
+type Log = (message: string) => void;
+
+/** Imports the generated CSS in the project's main CSS file, or tells where to do it. */
+export async function addImport({ output, only }: Settings, cwd: string, log: Log): Promise<void> {
+  const file = cssFileOf(only);
+  if (!file) return;
+  const out = relative(cwd, output);
+  const main = await findMainCss(file, out, cwd);
+  if (main?.isImported) return;
+  const position = main && importPosition(main);
+  if (!main || position === undefined) return log(importHint(file, out, main));
+  const newline = main.text.includes("\r\n") ? "\r\n" : "\n";
+  const before = main.text.slice(0, position);
+  await writeFile(join(cwd, main.path), `${before}${before && !before.endsWith("\n") ? newline : ""}${main.line}${newline}${main.text.slice(position)}`);
+  log(`Added to ${slashes(main.path)}: ${main.line}`);
 }
 
 /** The major version only, so fixes and new token types arrive without editing the workflow. npm has no such range for a prerelease. */
 export const pinFor = (version: string) => version.includes("-") ? version : version.split(".")[0];
 
-export const workflowFor = (version: string) => `name: Figma token check
+const checkStep = (version: string) => `      # Fails when tokens.json changed but the generated files did not.
+      - run: npx --yes figma-token@${pinFor(version)} --check
+`;
+const syncStep = (version: string) => `      # Fails when the variables in Figma changed but this repository did not.
+      - run: npx --yes figma-token@${pinFor(version)} sync --check
+        env:
+          FIGMA_TOKEN: \${{ secrets.FIGMA_TOKEN }}
+          FIGMA_FILE_KEY: \${{ secrets.FIGMA_FILE_KEY }}
+`;
+export const workflowPath = ".github/workflows/figma-token.yml";
+const workflowFor = (step: string) => `name: Figma token check
 on: [pull_request]
 permissions:
   contents: read
@@ -71,30 +106,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Fails when tokens.json changed but the generated files did not.
-      - run: npx --yes figma-token@${pinFor(version)} --check
-`;
+${step}`;
 
-export async function init({ ci = false, version, cwd = process.cwd() }: { ci?: boolean; version: string; cwd?: string }, log = console.log): Promise<void> {
-  const configPath = join(cwd, configFileName);
-  if (await exists(configPath)) {
-    log(`${configFileName} already exists, so it was left as it is.`);
-  } else {
-    const config = await detectConfig(cwd);
-    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx" });
-    log(`Created ${configFileName}: ${config.files?.join(", ")} in ${config.out}`);
-    const hint = await importHint(config, cwd);
-    if (hint) log(hint);
-  }
-  if (ci) {
-    const workflowPath = join(cwd, ".github", "workflows", "figma-token.yml");
-    if (await exists(workflowPath)) {
-      log(".github/workflows/figma-token.yml already exists, so it was left as it is.");
-    } else {
-      await mkdir(dirname(workflowPath), { recursive: true });
-      await writeFile(workflowPath, workflowFor(version), { flag: "wx" });
-      log("Created .github/workflows/figma-token.yml");
+export interface SetUpOptions { ci?: boolean; version: string; cwd: string; fromFigma?: boolean }
+
+/** Creates the config and, with ci, the workflow. Files that are already there stay as they are. Returns the config when it is new. */
+export async function setUp({ ci, version, cwd, fromFigma }: SetUpOptions, log: Log, onNewConfig?: (config: Config) => Promise<void>): Promise<Config | undefined> {
+  /** False when the file was already there. */
+  const create = async (name: string, contents: string, details = ""): Promise<boolean> => {
+    if (await exists(join(cwd, name))) {
+      log(`${name} already exists, so it was left as it is.`);
+      return false;
     }
-  }
+    await mkdir(dirname(join(cwd, name)), { recursive: true });
+    await writeFile(join(cwd, name), contents, { flag: "wx" });
+    log(`Created ${name}${details}`);
+    return true;
+  };
+  const config = await detectConfig(cwd);
+  const hasNewConfig = await create(configFileName, `${JSON.stringify(config, null, 2)}\n`, `: ${config.files?.join(", ")} in ${config.out}`);
+  if (hasNewConfig) await onNewConfig?.(config);
+  if (ci) await create(workflowPath, workflowFor((fromFigma ? syncStep : checkStep)(version)));
+  return hasNewConfig ? config : undefined;
+}
+
+export async function init({ ci, version, cwd = process.cwd() }: { ci?: boolean; version: string; cwd?: string }, log: Log = console.log): Promise<void> {
+  await setUp({ ci, version, cwd }, log, async ({ out = "", files }) => {
+    const file = cssFileOf(files);
+    const main = file && await findMainCss(file, out, cwd);
+    if (file && !main?.isImported) log(importHint(file, out, main));
+  });
   log("Next: copy tokens in the Figma Plugin, then run: npx figma-token paste");
 }

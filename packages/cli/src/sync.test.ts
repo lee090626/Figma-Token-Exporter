@@ -45,6 +45,23 @@ describe("sync", () => {
     await expect(access(join(cwd, "tokens.json"))).rejects.toThrow();
   });
 
+  it("sets up the project and its check with --ci", async () => {
+    const options = { cwd, figmaToken: "secret-token", fileKey: "secret-key", version: "2.1.0" };
+    vi.stubEnv("FIGMA_TOKEN", options.figmaToken);
+    vi.stubEnv("FIGMA_FILE_KEY", options.fileKey);
+    respond(8);
+    const logs: string[] = [];
+    await sync({ ...options, ci: true }, (line) => logs.push(line));
+    const workflow = await read(".github/workflows/figma-token.yml");
+    expect(workflow).toContain("figma-token@2 sync --check");
+    expect(workflow).toContain("{{ secrets.FIGMA_TOKEN }}");
+    expect(await read("tokens/variables.css")).toContain("--spacing-md: 8px");
+    expect(logs.at(-1)).toContain("FIGMA_FILE_KEY");
+    expect(logs.join("\n") + workflow).not.toContain("secret-");
+    await expect(sync({ ...options, check: true }, () => undefined)).resolves.toBe(0);
+    await expect(sync({ ...options, check: true, ci: true })).rejects.toThrow("cannot be used with");
+  });
+
   it("needs credentials and one mode of running", async () => {
     await expect(sync({ cwd })).rejects.toThrow("Set FIGMA_TOKEN and FIGMA_FILE_KEY.");
     await expect(sync({ cwd, check: true, dryRun: true })).rejects.toThrow("cannot be used together");
