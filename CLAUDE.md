@@ -9,7 +9,7 @@ pnpm install --frozen-lockfile
 pnpm build        # cli와 plugin이 core의 dist를 쓰므로 test, typecheck보다 먼저
 pnpm test
 pnpm typecheck
-pnpm lint         # CI에는 없으니 직접 돌린다
+pnpm lint         # biome와 패키지 사이 import 검사. CI도 돌린다
 ```
 
 한 패키지만: `pnpm --filter figma-token test` (`@lee090626/core`, `@figma-token/plugin`)

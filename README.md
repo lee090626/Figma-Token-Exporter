@@ -111,16 +111,17 @@ npx figma-token ./figma-export.json
 
 ## 일반 사용자: Plugin
 
-1. `pnpm build`를 실행합니다.
-2. Figma 데스크톱 앱에서 `Plugins > Development > Import plugin from manifest...`를 선택합니다.
-3. `packages/plugin/manifest.json`을 선택하고 플러그인을 실행합니다.
-4. 전체 파일 ZIP 또는 필요한 개별 포맷을 다운로드합니다.
+1. Figma Community의 [Figma Token Exporter](https://www.figma.com/community/plugin/1660332489271616705/figma-token-exporter)에서 "Figma에서 열기"를 누릅니다.
+2. 플러그인을 실행합니다.
+3. 전체 파일 ZIP 또는 필요한 개별 포맷을 다운로드합니다.
 
 터미널이나 Personal Access Token은 필요하지 않습니다.
 
+저장소의 코드를 직접 실행하려면 `pnpm build` 후 Figma 데스크톱 앱의 `Plugins > Development > Import plugin from manifest...`에서 `packages/plugin/manifest.json`을 선택합니다.
+
 ## Mode와 alias
 
-- 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 한 요소에 함께 씁니다. Style 하나가 두 컬렉션에 연결되면 두 mode를 함께 켰을 때의 값도 나갑니다.
+- 기본 mode는 `:root`(Tailwind는 `@theme`)에, 모든 mode는 `[data-theme~="이름"]` 블록에 나갑니다. `<html data-theme="dark">`로 바꾸고, 컬렉션이 여러 개면 `data-theme="dark compact"`처럼 한 요소에 함께 씁니다. Style 하나가 여러 컬렉션에 연결되면 mode를 함께 켰을 때의 값도 나갑니다.
 - `.dark` 클래스를 쓰는 프로젝트는 CLI에서 선택자를 바꿉니다: `npx figma-token --mode-selector '.{mode}'`. `--check`에도 같은 옵션을 붙이세요.
 - 시스템 설정을 따르려면 선택자로 `@media (prefers-color-scheme: {mode})`를 씁니다. 라이트·다크가 아닌 mode는 계속 `data-theme`으로 바꿉니다.
 - `theme.ts`는 `themeModes`를, `tokens.scss`는 `$token-modes` map을 추가로 내보냅니다. `tokens.dtcg.json`은 `$extensions["figma-token"].modes`에 담습니다.
@@ -148,7 +149,7 @@ Plugin은 Variables와 함께 Style도 내보냅니다. Enterprise용 `sync`는 
 | Effect style (그림자) | `box-shadow: var(--shadow-card)` | `shadow-card` |
 
 - `tokens.scss`에서는 `@include typography($typography-body)`로 씁니다. `theme.ts`의 `theme.typography.body`는 CSS-in-JS에 그대로 펼칠 수 있습니다.
-- Style에 연결된 변수가 mode마다 다르면 mode별 값도 나갑니다. 한 Style이 mode가 여러 개인 컬렉션 둘에 연결되면 함께 바뀌는 조합은 표현하지 못합니다.
+- Style에 연결된 변수가 mode마다 다르면 mode별 값도 나갑니다. 한 Style이 mode가 여러 개인 컬렉션 둘 이상에 연결되면 mode를 함께 켠 조합의 값도 나갑니다. 다만 컬렉션별 mode 수를 곱한 값이 512를 넘으면 조합은 나가지 않습니다.
 - 변수와 이름이 같은 Style은 `--color-style-primary`처럼 이름이 바뀝니다. `Blue`와 `Blue/100`이 함께 있으면 `Blue`는 `--color-blue-default`가 됩니다.
 - 그라디언트, 이미지, 블러, 여러 색을 겹친 Style은 건너뜁니다. 대문자 변환은 나가지만 밑줄과 문단 간격은 나가지 않습니다.
 - 한글 이름의 Text style은 Tailwind에서 클래스로 쓸 수 있지만 `md:` 같은 variant는 붙지 않습니다.
