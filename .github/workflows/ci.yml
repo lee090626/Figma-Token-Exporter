@@ -25,6 +25,7 @@ jobs:
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm test
+      - run: pnpm verify
       - run: pnpm exec tsc --noEmit
 
   release-check:
