@@ -24,7 +24,7 @@ pnpm lint         # CI에는 없으니 직접 돌린다
 
 ## 하면 안 되는 것
 
-- 승인 없이 `packages/cli/package.json`의 `version`을 올려 `main`이나 `next`에 합치지 않는다. 합치면 npm과 GitHub Releases에 자동 배포된다.
+- 배포할 때가 아니면 `packages/cli/package.json`의 `version`을 올리지 않는다. `main`이나 `next`에 합치면 npm과 GitHub Releases에 자동 배포되고, 배포한 버전 번호는 다시 쓸 수 없다.
 - 2.x에서 토큰 이름, 파일 이름, 값 형식, CLI 명령·옵션·종료 코드, 설정 항목을 깨지 않는다(README "2.x에서 지키는 것").
 - `core`에서 `cli`나 `plugin`을 import하지 않는다.
 - `tokens.json`, `dist/`, `.env`는 커밋하지 않는다.
