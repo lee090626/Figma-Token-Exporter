@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, relative } from "node:path";
-import { diffTokens, outputNames, renderTokensJson, withoutCollections, type DesignToken } from "@lee090626/core";
+import { diffTokens, outputNames, renderTokensJson, themePaths, withoutCollections, type DesignToken } from "@lee090626/core";
 import { exportTokenFiles, parsePluginTokens, renderTokenFiles, tokenFileNames } from "./exportTokens.js";
 import { printable, readText, writeFilesAtomically } from "./files.js";
 import { usageFinder } from "./findUsages.js";
@@ -30,11 +30,10 @@ async function logUsages(before: DesignToken[], after: DesignToken[], settings: 
   // Excluded collections never had names in the generated files.
   const [previous, current] = [before, after].map((tokens) => withoutCollections(tokens, settings.exclude));
   // By name, because a token can also get a new name when only its type changes.
-  const nameOf = (token: DesignToken) => { const { scss, theme } = outputNames(token); return [scss, ...theme].join("\0"); };
-  const names = new Set(current.map(nameOf));
-  const removed = previous.filter((token) => !names.has(nameOf(token)));
-  if (!removed.length) return;
-  const findUsages = usageFinder(removed, current, settings.only ?? tokenFileNames);
+  const namesOf = (tokens: DesignToken[]) => [...themePaths(tokens)].map(([token, theme]) => [outputNames(token).scss, ...theme].join("\0"));
+  const names = new Set(namesOf(current));
+  if (namesOf(previous).every((name) => names.has(name))) return;
+  const findUsages = usageFinder(previous, current, settings.only ?? tokenFileNames);
   const usages: string[] = [];
   for await (const file of readSourceFiles(cwd, settings.output)) for (const { line, text } of findUsages(file)) usages.push(`${file.path}:${line} ${text}`);
   log(usages.length ? `${usages.length} place(s) still use removed tokens:` : "No code uses the removed tokens. Names built at runtime are not checked.");

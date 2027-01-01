@@ -1,4 +1,4 @@
-import { groupBy, outputNames, withoutCollections, type ColorValue, type DesignToken, type TokenType } from "@lee090626/core";
+import { groupBy, outputNames, themePaths, withoutCollections, type ColorValue, type DesignToken, type TokenType } from "@lee090626/core";
 import { readPluginTokens, tokenFileNames, type TokenFileName } from "./exportTokens.js";
 import { printable } from "./files.js";
 import { utilityTypes } from "./findUsages.js";
@@ -67,12 +67,13 @@ function valueScanner(tokens: DesignToken[], files: readonly TokenFileName[]) {
   const byValue = groupBy(tokens.filter(({ type, value }) => type === "color" || (lengthTypes.has(type) && value)), ({ type, value }) => `${type} ${type === "color" ? colorKey(value as ColorValue) : value}`);
   const find = (type: TokenType, value: string) => byValue.get(`${type} ${value}`) ?? [];
 
+  const themes = themePaths(tokens);
   const nameIn = (token: DesignToken, extension: string): string => {
     const names = outputNames(token);
     if (files.includes("tokens.scss") && /^\.s[ac]ss$/.test(extension)) return `$${names.scss}`;
     if (files.includes("variables.css")) return `var(${names.css[0]})`;
     if (files.includes("tailwind.css")) return `var(${names.tailwind[0]})`;
-    return files.includes("theme.ts") ? ["theme", ...names.theme].join(".") : token.path.join("/");
+    return files.includes("theme.ts") ? ["theme", ...(themes.get(token) ?? [])].join(".") : token.path.join("/");
   };
 
   return ({ extension, text: source }: SourceFile) => {

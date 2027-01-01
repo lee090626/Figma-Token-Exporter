@@ -5,7 +5,7 @@ import {
   type ColorValue, type DesignToken, type ModeValue, type NamedToken, type RecordValue, type TokenType, type TokenValue
 } from "./tokens.js";
 
-export type UnsupportedReason = "unclassified-float" | "unsupported-type" | "unsupported-style" | "duplicate-style";
+export type UnsupportedReason = "unclassified-float" | "unsupported-type" | "unsupported-style" | "duplicate-style" | "duplicate-name" | "duplicate-mode";
 export type AliasWarningReason = "alias-target-missing" | "alias-cycle" | "alias-type-mismatch" | "alias-mode-mismatch";
 export type SkipReason = UnsupportedReason | AliasWarningReason;
 
@@ -194,9 +194,16 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
     const { name } = collectionOf(variable);
     return isText(name) ? name : undefined;
   };
+  const allModesOf = (collection: RecordValue): Mode[] =>
+    Array.isArray(collection.modes) ? collection.modes.filter((mode) => isRecord(mode) && isText(mode.modeId) && isText(mode.name)) : [];
+  /** The mode that keeps the name when several modes of a collection become the same one in code, such as "Dark" and "dark". */
+  const namedMode = ({ name }: Mode, collection: RecordValue) => {
+    const same = allModesOf(collection).filter((other) => modeKey(other.name) === modeKey(name));
+    return same.find(({ modeId }) => modeId === (options.modeId ?? collection.defaultModeId)) ?? same[0];
+  };
   const modesOf = (variable: RecordValue): Mode[] => {
-    const { modes } = collectionOf(variable);
-    return Array.isArray(modes) ? modes.filter((mode) => isRecord(mode) && isText(mode.modeId) && isText(mode.name)) : [];
+    const collection = collectionOf(variable);
+    return allModesOf(collection).filter((mode) => namedMode(mode, collection) === mode);
   };
   /** The mode that decides a variable: the wanted one, the collection's default, or the first with a value. */
   const pickMode = (variable: RecordValue, wanted?: string): string | undefined => {
@@ -350,12 +357,48 @@ export function normalizeFigmaVariables(input: unknown, options: NormalizeOption
     });
   }
 
-  const tokens = opacityToFraction(locals.flatMap(readVariable));
+  /** Keeps the first of the variables that get the same name in code, so one of them does not stop the whole export. */
+  function readVariables(): DesignToken[] {
+    const byName = new Map<string, DesignToken>();
+    const sharedPaths = new Set<string>();
+    const tokens = locals.flatMap(readVariable).filter((token) => {
+      const { css, tailwind } = outputNames(token);
+      const names = [...css.map((name) => `css ${name}`), ...tailwind.map((name) => `tailwind ${name}`)];
+      const other = names.map((name) => byName.get(name)).find(Boolean);
+      if (!other) {
+        for (const name of names) byName.set(name, token);
+        return true;
+      }
+      if (other.path.join("/") === token.path.join("/")) sharedPaths.add(token.path.join("/"));
+      options.onUnsupported?.(`${token.name} (same as ${other.name})`, "duplicate-name", token.collection);
+      return false;
+    });
+    // An alias to such a path can mean either variable, so it is written as its value.
+    const withoutShared = <T extends ModeValue>(item: T): T => item.alias !== undefined && sharedPaths.has(item.alias) ? defined({ ...item, alias: undefined }) : item;
+    return sharedPaths.size ? tokens.map((token) => defined({ ...withoutShared(token), modes: token.modes?.map(withoutShared) })) : tokens;
+  }
+
+  for (const collection of new Set(locals.map(collectionOf))) {
+    for (const mode of allModesOf(collection)) {
+      const kept = namedMode(mode, collection);
+      if (kept !== mode) options.onUnsupported?.(`${mode.name} (same as ${kept.name})`, "duplicate-mode", isText(collection.name) ? collection.name : undefined);
+    }
+  }
+  const tokens = opacityToFraction(readVariables());
   return sortTokens(Array.isArray(root.styles) ? [...tokens, ...readStyles(root.styles, tokens)] : tokens);
 }
 
 /** Tokens read from variables only, with the style tokens of an earlier export, which the REST API does not give. */
 export function keepStyles(previous: DesignToken[], current: DesignToken[]): DesignToken[] {
   const collections: Array<string | undefined> = Object.values(styleKinds).map(({ collection }) => collection);
-  return sortTokens([...current, ...previous.filter(({ collection }) => collections.includes(collection))]);
+  const taken = new Set(current.flatMap((token) => outputNames(token).tailwind));
+  const isFree = (token: NamedToken) => !outputNames(token).tailwind.some((name) => taken.has(name));
+  // A variable added since then can have the name of a style. The style is renamed the way a new Plugin export would.
+  const styles = previous.filter(({ collection }) => collections.includes(collection)).map((token) => {
+    const other = [token.type, "style", ...token.path.slice(startsWithType(token) ? 1 : 0)];
+    const path = [token.path, other, [...other, "default"]].find((candidate) => isFree({ type: token.type, path: candidate })) ?? token.path;
+    for (const name of outputNames({ type: token.type, path }).tailwind) taken.add(name);
+    return path === token.path ? token : { ...token, path };
+  });
+  return sortTokens([...current, ...styles]);
 }
