@@ -127,3 +127,13 @@ it("exports styles and loads the library variables they use", () => {
   expect(result.files["variables.css"]).toContain("--shadow-card: 0px 1px 4px 0px #000000;");
   expect(result.skipped).toEqual([{ name: "Glass", reason: "unsupported-style", collection: "Effect styles" }]);
 });
+
+it("exports every file when names clash", () => {
+  const color = { r: 1, g: 0, b: 0, a: 1 };
+  const names = ["primary", "primary/hover", "Blue/100", "blue-100"];
+  const variables = names.map((name) => ({ id: name, name, description: "", variableCollectionId: "c", resolvedType: "COLOR" as const, valuesByMode: { m: color } }));
+  const { count, skipped, files } = createExports([{ id: "c", name: "Colors", modes: [{ modeId: "m", name: "Value" }] }], variables);
+  expect(count).toBe(3);
+  expect(skipped).toEqual([{ name: "blue-100 (same as Blue/100)", reason: "duplicate-name", collection: "Colors" }]);
+  expect(JSON.parse(files["tokens.dtcg.json"]).primary.default.$type).toBe("color");
+});

@@ -1,4 +1,4 @@
-import { groupBy, outputNames, type DesignToken, type TokenType } from "@lee090626/core";
+import { groupBy, outputNames, themePaths, type DesignToken, type TokenType } from "@lee090626/core";
 import type { TokenFileName } from "./exportTokens.js";
 import { withLines, type SourceFile } from "./projectFiles.js";
 
@@ -37,12 +37,13 @@ const themeName = (keys: string[]) => `theme ${keys.join("\0")}`;
 
 /** Every name the tokens have in the files, with its kind in front: "css --color-brand", "utility color brand". */
 function collectNames(tokens: DesignToken[], files: readonly TokenFileName[]): Set<string> {
+  const themes = themePaths(tokens);
   return new Set(tokens.flatMap((token) => {
-    const { css, tailwind, utility, scss, theme } = outputNames(token);
+    const { css, tailwind, utility, scss } = outputNames(token);
     const names: Record<string, string[]> = {
       "variables.css": css.map((name) => `css ${name}`),
       "tokens.scss": [`sass ${scss}`],
-      "theme.ts": [themeName(theme)],
+      "theme.ts": [themeName(themes.get(token) ?? [])],
       "tailwind.css": [...tailwind.map((name) => `css ${name}`), ...(token.type === "typography" ? [`class ${scss}`] : utility ? [`utility ${token.type} ${utility}`] : [])]
     };
     return files.flatMap((file) => names[file] ?? []);
@@ -53,8 +54,9 @@ function collectNames(tokens: DesignToken[], files: readonly TokenFileName[]): S
 const utilityNames = (name: string) => [...name.matchAll(/-/g)].flatMap(({ index }) => utilityTypes(name.slice(0, index)).map((type) => `utility ${type} ${name.slice(index + 1)}`));
 
 /** Finds code that still names removed tokens. Names built at runtime, such as `bg-${name}`, cannot be found. */
-export function usageFinder(removedTokens: DesignToken[], currentTokens: DesignToken[], files: readonly TokenFileName[]) {
-  const [removed, current] = [removedTokens, currentTokens].map((tokens) => collectNames(tokens, files));
+export function usageFinder(previousTokens: DesignToken[], currentTokens: DesignToken[], files: readonly TokenFileName[]) {
+  const [removed, current] = [previousTokens, currentTokens].map((tokens) => collectNames(tokens, files));
+  for (const name of current) removed.delete(name);
   const isRemoved = (names: string[]) => names.some((name) => removed.has(name)) && !names.some((name) => current.has(name));
 
   const isRemovedWord = (name: string, before: string, extension: string): boolean => {

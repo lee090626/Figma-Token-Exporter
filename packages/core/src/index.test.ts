@@ -643,15 +643,49 @@ describe("core", () => {
     expect(() => renderDtcgJson([tokens[0], tokens[0]])).toThrow("Duplicate DTCG path");
   });
 
-  it("rejects parent and child path collisions in nested renderers", () => {
-    const parent: DesignToken = { name: "spacing", path: ["spacing"], type: "spacing", value: 8 };
-    const child: DesignToken = { name: "spacing/small", path: ["spacing", "small"], type: "spacing", value: 4 };
-
-    expect(() => renderTheme([parent, child])).toThrow("Duplicate theme path: spacing.small");
-    expect(() => renderTheme([child, parent])).toThrow("Duplicate theme path: spacing");
-    expect(() => renderDtcgJson([parent, child])).toThrow("Duplicate DTCG path: spacing.small");
-    expect(() => renderDtcgJson([child, parent])).toThrow("Duplicate DTCG path: spacing");
+  it("moves a token that is also a group, and keeps its name in CSS", () => {
+    const token = (path: string, value: number, alias?: string): DesignToken => ({ name: path, path: path.split("/"), type: "spacing", value, ...(alias ? { alias } : {}) });
+    const tokens = [token("spacing/a", 8), token("spacing/a/b", 4), token("spacing/c", 8, "spacing/a")];
+    for (const list of [tokens, [...tokens].reverse()]) {
+      expect(renderTheme(list)).toContain('"default": "8px"');
+      const dtcg = JSON.parse(renderDtcgJson(list));
+      expect(dtcg.spacing.a.default.$value).toEqual({ value: 8, unit: "px" });
+      expect(dtcg.spacing.a.b.$value).toEqual({ value: 4, unit: "px" });
+      expect(dtcg.spacing.c.$value).toBe("{spacing.a.default}");
+      expect(renderCssVariables(list)).toContain("--spacing-a: 8px;");
+    }
+    // "default" is taken here.
+    expect(JSON.parse(renderDtcgJson([...tokens, token("spacing/a/default", 1)])).spacing.a.default2.$value.value).toBe(8);
   });
+
+  it("keeps names apart that only become the same in one format", () => {
+    const token = (path: string, value: number): DesignToken => ({ name: path, path: path.split("/"), type: "spacing", value });
+    const tokens = [token("spacing/space-1-5", 6), token("spacing/space-15", 60), token("spacing/1.5", 7), token("spacing/1_5", 8)];
+    for (const list of [tokens, [...tokens].reverse()]) {
+      const theme = renderTheme(list);
+      expect(theme).toContain('"space_1_5": "6px"');
+      expect(theme).toContain('"space_15": "60px"');
+      const { spacing } = JSON.parse(renderDtcgJson(list));
+      expect([spacing["1-dot-5"].$value.value, spacing["1_5"].$value.value]).toEqual([7, 8]);
+    }
+  });
+
+  it("leaves out a variable or mode whose name is taken, and exports the rest", () => {
+    const skipped: string[] = [];
+    const color = { r: 1, g: 0, b: 0 };
+    const result = normalizeFigmaVariables({
+      variableCollections: { c: { name: "Colors", defaultModeId: "l", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }, { modeId: "e", name: "dark" }] } },
+      variables: { ...Object.fromEntries(["Blue/100", "blue-100", "Red"].map((name) => [name, {
+        name, variableCollectionId: "c", resolvedType: "COLOR", valuesByMode: { l: color, d: { ...color, g: 1 }, e: { ...color, b: 1 } }
+      }])), link: { name: "link", variableCollectionId: "c", resolvedType: "COLOR", valuesByMode: { l: { type: "VARIABLE_ALIAS", id: "blue-100" } } } }
+    }, { onUnsupported: (name, reason, collection) => skipped.push(`${reason}: ${name}, ${collection}`) });
+    expect(result.map(({ name }) => name)).toEqual(["Blue/100", "link", "Red"]);
+    expect(result[0].modes).toEqual([{ name: "Dark", value: { r: 255, g: 255, b: 0, a: 1 } }]);
+    expect(skipped).toEqual(["duplicate-mode: dark (same as Dark), Colors", "duplicate-name: blue-100 (same as Blue/100), Colors"]);
+    for (const render of [renderCssVariables, renderTailwindTheme, renderScssVariables, renderTheme, renderDtcgJson]) expect(() => render(result)).not.toThrow();
+    expect(renderCssVariables(result)).toContain("--color-link: #ff0000;");
+  });
+
 
   it("renders __proto__ paths without mutating Object.prototype", () => {
     const token: DesignToken = { name: "__proto__/polluted", path: ["__proto__", "polluted"], type: "spacing", value: 1 };

@@ -1,5 +1,5 @@
 import {
-  aliasFinder, compareText, defined, generateVariableName, isRecord, kebabKey, modeKey, outputNames, unitOf,
+  aliasFinder, compareText, defined, generateVariableName, isRecord, kebabKey, modeKey, nestedPaths, outputNames, themePaths, unitOf,
   type ColorValue, type DesignToken, type ModeValue, type RecordValue, type ShadowLayer, type TokenType, type TokenValue, type TypographyValue
 } from "./tokens.js";
 
@@ -263,7 +263,8 @@ function nest(entries: Array<[path: string[], value: unknown]>, format: string):
 
 export function renderTheme(tokens: DesignToken[], exportName = "theme", { unit = "px" }: UnitOptions = {}): string {
   if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Invalid TypeScript export name: ${exportName}`);
-  const nestValues = (values: Array<[DesignToken, ModeValue]>) => nest(values.map(([token, { value }]) => [outputNames(token).theme, themeValue(token.type, value, unit)]), "theme");
+  const paths = themePaths(tokens);
+  const nestValues = (values: Array<[DesignToken, ModeValue]>) => nest(values.map(([token, { value }]) => [paths.get(token) ?? token.path, themeValue(token.type, value, unit)]), "theme");
   const constant = (name: string, value: RecordValue) => `export const ${name} = ${JSON.stringify(value, null, 2)} as const;\n`;
   const theme = constant(exportName, nestValues(tokens.map((token) => [token, token])));
   const modes = createRecord();
@@ -274,7 +275,11 @@ export function renderTheme(tokens: DesignToken[], exportName = "theme", { unit 
 export function renderDtcgJson(tokens: DesignToken[], { unit = "px", dtcg = "2025.10" }: DtcgOptions = {}): string {
   const findAlias = aliasFinder(tokens);
   /** The standard forbids "." and "{}" in names, and "$" in front of them. */
-  const pathOf = ({ path }: DesignToken) => dtcg === "legacy" ? path : path.map((part) => part.replace(/[.{}]/g, "_").replace(/^\$+/, "") || "token");
+  const standardPart = (part: string) => part.replace(/[.{}]/g, "_").replace(/^\$+/, "") || "token";
+  const paths = nestedPaths(tokens, ({ path }) => dtcg === "legacy" ? path : path.map(standardPart),
+    // "1.5" and "1_5" would both be "1_5", so the name that had to change is spelled out: "1-dot-5".
+    ({ path }) => dtcg === "legacy" ? path : path.map((part) => standardPart(part) === part ? part : kebabKey(part) || "token"));
+  const pathOf = (token: DesignToken) => paths.get(token) ?? token.path;
   const types: Record<string, string> = { opacity: "number", ratio: "number" };
   return `${JSON.stringify(nest(tokens.map((token) => {
     const render = ({ value, alias }: ModeValue) => {

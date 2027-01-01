@@ -34,6 +34,15 @@ describe("sync", () => {
     await expect(sync({ ...options, check: true }, () => undefined)).resolves.toBe(1);
   });
 
+  it("renames a kept style when a new variable has its name", async () => {
+    await write("tokens.json", [{ name: "md", path: ["spacing", "md"], type: "spacing", value: 1, collection: "Color styles" }]);
+    const options = { cwd, figmaToken: "t", fileKey: "k" };
+    respond(8);
+    await sync(options, () => undefined);
+    expect(await read("figma-token-output/variables.css")).toBe(":root {\n  --spacing-style-md: 1px;\n  --spacing-md: 8px;\n}\n");
+    await expect(sync({ ...options, check: true }, () => undefined)).resolves.toBe(0);
+  });
+
   it("warns about skipped variables and writes a summary for GitHub", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ meta: { variables: { v: { name: "ExtraLarge - 28", resolvedType: "FLOAT", valuesByMode: { m: 28 } }, w: { name: "spacing/md", resolvedType: "FLOAT", valuesByMode: { m: 8 } } } } })));
     vi.stubEnv("GITHUB_STEP_SUMMARY", join(cwd, "summary.md"));

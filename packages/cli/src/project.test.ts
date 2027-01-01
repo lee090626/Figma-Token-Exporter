@@ -143,6 +143,14 @@ describe("paste", () => {
     ]);
   });
 
+  it("shows theme paths that moved because the token became a group", async () => {
+    await write("tokens.json", [token("spacing/md", 8)]);
+    await write("a.ts", "theme.spacing.md;");
+    const logs: string[] = [];
+    await paste({ dryRun: true, cwd }, async () => JSON.stringify([token("spacing/md", 8), token("spacing/md/wide", 9)]), (line) => logs.push(line));
+    expect(logs.slice(-2)).toEqual(["1 place(s) still use removed tokens:", "- a.ts:1 theme.spacing.md"]);
+  });
+
   it("ignores other objects, other packages, and long data", async () => {
     const color = (name: string) => ({ name, path: name.split("/"), type: "color", value: { r: 0, g: 0, b: 0, a: 1 } });
     await write("tokens.json", [color("title"), color("color/old"), token("spacing/md", 8)]);

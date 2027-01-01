@@ -151,8 +151,6 @@ export interface OutputNames {
   /** Name of the Tailwind value, such as "brand" for "--color-brand". Empty when the type writes no such name. */
   utility: string;
   scss: string;
-  /** Keys that lead to the token in theme.ts. */
-  theme: string[];
 }
 
 /** The names a token has in the generated files. Text styles and shadows can write more than one variable. */
@@ -162,8 +160,36 @@ export function outputNames(token: NamedToken): OutputNames {
   const prefix = tailwindPrefixes[token.type] ?? `--${type}`;
   const css = [scss, ...(token.type === "typography" ? [`${scss}-letter-spacing`, `${scss}-text-transform`] : [])].map((name) => `--${name}`);
   const tailwind = [...css, ...(token.type === "shadow" ? [`--${scss}-value`] : [])].map((name) => prefix + name.slice(type.length + 2));
-  return { css, tailwind, utility: tailwind[0].slice(prefix.length + 1), scss, theme: token.path.map(themeKey) };
+  return { css, tailwind, utility: tailwind[0].slice(prefix.length + 1), scss };
 }
+
+/** Joins with "_" where camelCase would hide a word boundary, so "space-1-5" and "space-15" become space_1_5 and space_15. */
+const clearThemeKey = (part: string) => themeKey(part) === "token" ? "token" : words(part).reduce((key, word) =>
+  key + (key && word[0].toUpperCase() === word[0].toLowerCase() ? "_" : "") + (key ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase()), "").replace(/^(?![\p{L}_$])/u, "_");
+
+/**
+ * Places for tokens in a nested object, where a key holds either a value or a group.
+ * "primary" moves to primary.default when "primary/hover" makes it a group.
+ * Paths that only become the same through pathOf use clearPathOf. Depends on the set of tokens, never on their order.
+ */
+export function nestedPaths(tokens: DesignToken[], pathOf: (token: DesignToken) => string[], clearPathOf: (token: DesignToken) => string[]): Map<DesignToken, string[]> {
+  const keyOf = (path: string[]) => path.join("\0");
+  const shared = groupBy(tokens, (token) => keyOf(pathOf(token)));
+  const paths = new Map(tokens.map((token) => [token, (shared.get(keyOf(pathOf(token))) ?? []).length > 1 ? clearPathOf(token) : pathOf(token)]));
+  const values = new Set([...paths.values()].map(keyOf));
+  const groups = new Set([...paths.values()].flatMap((path) => path.slice(1).map((_, index) => keyOf(path.slice(0, index + 1)))));
+  for (const [token, path] of paths) {
+    if (!groups.has(keyOf(path))) continue;
+    const isFree = (name: string) => !values.has(keyOf([...path, name])) && !groups.has(keyOf([...path, name]));
+    let name = "default";
+    for (let count = 2; !isFree(name); count++) name = `default${count}`;
+    paths.set(token, [...path, name]);
+  }
+  return paths;
+}
+
+/** Keys that lead to each token in theme.ts. */
+export const themePaths = (tokens: DesignToken[]) => nestedPaths(tokens, ({ path }) => path.map(themeKey), ({ path }) => path.map(clearThemeKey));
 
 const dimensionTypes: string[] = ["spacing", "radius", "borderWidth", "size", "fontSize", "lineHeight", "letterSpacing"];
 export function unitOf({ type, value }: Pick<DesignToken, "type" | "value">) {
