@@ -9,6 +9,7 @@ pnpm install --frozen-lockfile
 pnpm build        # cli와 plugin이 core의 dist를 쓰므로 test, typecheck보다 먼저
 pnpm test
 pnpm typecheck
+pnpm verify       # 빌드한 Plugin을 Figma 앱 없이 실제 화면과 CLI까지 확인. 구글 크롬이 필요하다
 pnpm lint         # biome와 패키지 사이 import 검사. CI도 돌린다
 ```
 
@@ -18,7 +19,7 @@ pnpm lint         # biome와 패키지 사이 import 검사. CI도 돌린다
 
 - `packages/core`: 토큰 정규화와 출력 형식. cli와 plugin이 함께 쓴다
 - `packages/cli`: npm 패키지 `figma-token`
-- `packages/plugin`: Figma Plugin. Figma 데스크톱 앱에서 `manifest.json`을 불러와 확인한다
+- `packages/plugin`: Figma Plugin. `pnpm verify`로 확인한다(`verify/`. 일부만: `pnpm verify Connect`, 화면 저장: `pnpm verify --shots <폴더>`). 새 Figma API를 쓰거나, 창 크기·`manifest.json`을 바꾸거나, Community에 올리기 직전에만 Figma 데스크톱 앱에서 `manifest.json`을 불러와 한 번 열어 본다
 - `fixtures`: 시험용 Figma 응답
 - `docs/roadmap.md`: 버전 계획과 버전을 올리는 기준
 
